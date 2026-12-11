@@ -2,8 +2,8 @@
 // ©️ LuxAlgo (Adapted to Reversal Strategy by Syed)
 //
 // ICT — Strategy B, GOLD_5M (XAU/USD, 5-minute chart), locked 2026-12-11. Lean build (fast calculation).
-//   * RE-ENTRY TRADES ONLY: original LT BoS reversal trades are VIRTUAL (paper) and only arm the re-entry;
-//     only re-entries are real orders, so the Strategy Tester shows re-entry trades only.
+//   * ORIGINAL + RE-ENTRY TRADES: the original LT BoS reversal trade and its re-entry are both real orders,
+//     so the Strategy Tester shows both (untick "Trade Original Signals" to go back to re-entries only).
 //   * Original trade: SL 8 / TP 30 points from the signal close, entry next bar open. Daily EMA50 trend filter.
 //   * Re-entry: at the original SL level, SL = new swing (confirmed after 1 bar), TP = level -/+ 30 points,
 //     max 1 per setup, only inside the same session as the original trade.
@@ -14,7 +14,7 @@
 
 
 //@version=5
-strategy("ICT Strategy B — XAU 5m (locked, re-entry only)", "ICT XAU 5m",
+strategy("ICT Strategy B — XAU 5m (original + re-entry)", "ICT XAU 5m",
          overlay                 = true,
          max_lines_count         = 500,
          max_boxes_count         = 500,
@@ -35,6 +35,7 @@ strategy("ICT Strategy B — XAU 5m (locked, re-entry only)", "ICT XAU 5m",
 //---------------------------------------------------------------------------------------------------------------------{
 
 riskGroup    = 'Risk (locked GOLD_5M)'
+tradeOrig    = input.bool(true, 'Trade Original Signals (real orders)', group = riskGroup)
 slBuffer     = input.float(8.0, 'SL (Points from signal close)', minval = 0.1, step = 0.5, group = riskGroup)
 tpPoints     = input.float(30.0, 'TP (Points from signal close)', minval = 0.1, step = 0.5, group = riskGroup)
 reTpPoints   = input.float(30.0, 'Re-entry TP (Points from re-entry level)', minval = 0.1, step = 0.5, group = riskGroup)
@@ -279,6 +280,16 @@ var float rePeak = 1.0
 var float reDD = 0.0
 var int   oN = 0
 var int   oW = 0
+var float oGP = 0.0
+var float oGL = 0.0
+var float oPts = 0.0
+var float oEq = 1.0
+var float oPeak = 1.0
+var float oDD = 0.0
+// combined (originals counted only when traded)
+var float cEq = 1.0
+var float cPeak = 1.0
+var float cDD = 0.0
 var int   fArmed = 0
 var int   fFilled = 0
 var int   cxSignal = 0
@@ -288,6 +299,12 @@ bool evArmed  = false
 bool evFilled = false
 bool evExit   = false
 bool evOrig   = false
+bool evOExit  = false
+int  oxRsn    = 0
+float oxEn    = na
+float oxEx    = na
+float oxPnl   = na
+float oxRet   = na
 int  exRsn    = 0
 float exPnl   = na
 float exR     = na
@@ -303,9 +320,26 @@ if oState == 2
     [opx, orsn] = resolveExit(open, high, low, oDir, oSL, oTP)
     if orsn != 0
         [oen, oex, opnl] = tradePnl(oDir, oEntry, opx)
+        float oret = opnl / oen
         oState := 0
         oN += 1
         oW += opnl > 0 ? 1 : 0
+        oGP += oret > 0 ? oret : 0.0
+        oGL += oret < 0 ? -oret : 0.0
+        oPts += opnl
+        oEq := oEq * (1 + math.max(oret, -0.999999))
+        oPeak := math.max(oPeak, oEq)
+        oDD := math.max(oDD, 1 - oEq / oPeak)
+        if tradeOrig
+            cEq := cEq * (1 + math.max(oret, -0.999999))
+            cPeak := math.max(cPeak, cEq)
+            cDD := math.max(cDD, 1 - cEq / cPeak)
+        oxRsn := orsn
+        oxEn  := oen
+        oxEx  := oex
+        oxPnl := opnl
+        oxRet := oret
+        evOExit := true
         if opnl < 0     // stop-out -> arm the re-entry at the original SL level
             reDir    := oDir
             reLevel  := oSL
@@ -379,6 +413,9 @@ if exRsn != 0
     reEq   := reEq * (1 + math.max(exRet, -0.999999))
     rePeak := math.max(rePeak, reEq)
     reDD   := math.max(reDD, 1 - reEq / rePeak)
+    cEq    := cEq * (1 + math.max(exRet, -0.999999))
+    cPeak  := math.max(cPeak, cEq)
+    cDD    := math.max(cDD, 1 - cEq / cPeak)
     evExit := true
 
 // D. armed: swing tracking, cancellations, order for the next bar
@@ -421,8 +458,16 @@ if oState == 0 and reState == 0 and sigAny
 
 
 //---------------------------------------------------------------------------------------------------------------------}
-// Real orders: RE-ENTRIES ONLY
+// Real orders: ORIGINAL trades (market, next bar open) + RE-ENTRIES (limit/stop at the original SL level)
 //---------------------------------------------------------------------------------------------------------------------{
+
+if tradeOrig and evOrig
+    if oDir == -1
+        strategy.entry("Orig Short", strategy.short, comment = "SHORT")
+        strategy.exit("Orig Short Exit", "Orig Short", stop = oSL, limit = oTP, comment_loss = "SL", comment_profit = "TP")
+    else
+        strategy.entry("Orig Long", strategy.long, comment = "LONG")
+        strategy.exit("Orig Long Exit", "Orig Long", stop = oSL, limit = oTP, comment_loss = "SL", comment_profit = "TP")
 
 if reState == 1 and ordActive
     if reDir == -1
@@ -436,17 +481,20 @@ if reState == 1 and ordActive
 else if reState != 2
     strategy.cancel("Re Short")
     strategy.cancel("Re Long")
-    if strategy.position_size != 0
-        strategy.close_all(comment = "sync")
+
+// safety: keep the Strategy Tester in step with the engine
+if strategy.position_size != 0 and reState != 2 and not (tradeOrig and oState != 0)
+    strategy.close_all(comment = "sync")
 
 
 //---------------------------------------------------------------------------------------------------------------------}
 // Visuals
 //---------------------------------------------------------------------------------------------------------------------{
 
-plotshape(showOrig and evOrig and oDir == -1, title = "Virtual Original Short", style = shape.triangledown, location = location.abovebar, color = color.new(color.gray, 20), size = size.tiny, text = "orig S")
-plotshape(showOrig and evOrig and oDir == 1, title = "Virtual Original Long", style = shape.triangleup, location = location.belowbar, color = color.new(color.gray, 20), size = size.tiny, text = "orig L")
-plot(showOrig and showTPSL and oState == 2 ? oSL : na, "Virtual Original SL", color = color.new(color.gray, 30), style = plot.style_linebr)
+plotshape(showOrig and evOrig and oDir == -1, title = "Original Short Signal", style = shape.triangledown, location = location.abovebar, color = color.new(color.red, 10), size = size.tiny, text = "S")
+plotshape(showOrig and evOrig and oDir == 1, title = "Original Long Signal", style = shape.triangleup, location = location.belowbar, color = color.new(color.lime, 10), size = size.tiny, text = "L")
+plot(showOrig and showTPSL and oState == 2 ? oSL : na, "Original SL", color = color.new(color.red, 30), style = plot.style_linebr)
+plot(showOrig and showTPSL and oState == 2 ? oTP : na, "Original TP", color = color.new(color.green, 30), style = plot.style_linebr)
 plot(showTPSL and reState == 1 ? reLevel : na, "Pending Re-entry Level", color = color.yellow, style = plot.style_linebr)
 plot(showTPSL and reState == 1 ? reSL : na, "Pending Re-entry SL (Swing)", color = color.new(color.red, 40), style = plot.style_circles)
 plot(showTPSL and reState == 2 ? tSL : na, "Re-entry Stop Loss", color = color.red, style = plot.style_linebr, linewidth = 2)
@@ -461,16 +509,21 @@ plotshape(evFilled and reDir == 1, title = "Re-entry Long Fill", style = shape.t
 // Messages are built only on bars where something happens (keeps calculation fast).
 //---------------------------------------------------------------------------------------------------------------------{
 
-if evArmed or evFilled or evExit
+if evArmed or evFilled or evExit or (tradeOrig and (evOrig or evOExit))
     string head = ' — GOLD_5M (' + syminfo.ticker + ' 5m)'
     string dirTxt = reDir == 1 ? 'LONG' : 'SHORT'
+    string oDirTxt = oDir == 1 ? 'LONG' : 'SHORT'
     string m = ''
+    if tradeOrig and evOExit
+        m += 'ICT: TRADE EXIT (' + (oxRsn == 2 ? 'TP hit' : 'SL hit') + ')' + head + '\nDirection: ' + oDirTxt + '\nEntry: ' + str.tostring(oxEn, format.mintick) + ' -> Exit: ' + str.tostring(oxEx, format.mintick) + '\nNet: ' + str.tostring(oxPnl, '#.##') + ' pts | ' + str.tostring(100 * oxRet, '#.##') + '% (after costs)\n\n'
     if evFilled
         m += 'ICT: RE-ENTRY FILLED' + head + '\nDirection: ' + dirTxt + '\nEntry: ' + str.tostring(tEntry * (1 + reDir * slipF), format.mintick) + '\nSL: ' + str.tostring(tSL, format.mintick) + '\nTP: ' + str.tostring(reTP, format.mintick) + '\n\n'
     if evExit
         m += 'ICT: RE-ENTRY EXIT (' + (exRsn == 2 ? 'TP hit' : 'SL hit') + ')' + head + '\nDirection: ' + dirTxt + '\nEntry: ' + str.tostring(exEn, format.mintick) + ' -> Exit: ' + str.tostring(exEx, format.mintick) + '\nNet: ' + str.tostring(exPnl, '#.##') + ' pts | ' + str.tostring(nz(exR), '#.##') + 'R | ' + str.tostring(100 * exRet, '#.##') + '% (after costs)\n\n'
     if evArmed and reState == 1
         m += 'ICT: RE-ENTRY ARMED' + head + '\nDirection: ' + dirTxt + ' (after original stop-out)\nTrigger level: ' + str.tostring(reLevel, format.mintick) + '\nSwing SL: ' + str.tostring(reSL, format.mintick) + '\nTP: ' + str.tostring(reTP, format.mintick) + '\n\n'
+    if tradeOrig and evOrig
+        m += 'ICT: NEW SIGNAL' + head + '\nDirection: ' + oDirTxt + ' (market, next bar open)\nSignal close: ' + str.tostring(close, format.mintick) + '\nSL: ' + str.tostring(oSL, format.mintick) + '\nTP: ' + str.tostring(oTP, format.mintick) + '\n\n'
     if m != ''
         alert(str.substring(m, 0, str.length(m) - 2), alert.freq_once_per_bar_close)
 
@@ -479,25 +532,37 @@ if evArmed or evFilled or evExit
 // Stats table (locked engine + locked costs, RE-ENTRY trades only) — last bar only
 //---------------------------------------------------------------------------------------------------------------------{
 
-var table tbl = table.new(position.top_right, 2, 10, bgcolor = color.new(color.black, 15), border_color = color.new(color.gray, 50), border_width = 1)
+var table tbl = table.new(position.top_right, 2, 14, bgcolor = color.new(color.black, 15), border_color = color.new(color.gray, 50), border_width = 1)
 
 row(int r, string k, string v, color c) =>
     table.cell(tbl, 0, r, k, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
     table.cell(tbl, 1, r, v, text_color = c, text_size = size.small, text_halign = text.align_left)
 
+pfTxt(float p) => na(p) ? '-' : str.tostring(p, '#.00')
+pfCol(float p) => na(p) ? color.white : p >= 1 ? color.lime : color.red
+
 if showStats and barstate.islast
     pf = reGL > 0 ? reGP / reGL : reGP > 0 ? 999.0 : na
     netPct = 100 * (reEq - 1)
+    opf = oGL > 0 ? oGP / oGL : oGP > 0 ? 999.0 : na
+    cGP = reGP + (tradeOrig ? oGP : 0.0)
+    cGL = reGL + (tradeOrig ? oGL : 0.0)
+    cpf = cGL > 0 ? cGP / cGL : cGP > 0 ? 999.0 : na
+    int cN = reN + (tradeOrig ? oN : 0)
+    int cW = reW + (tradeOrig ? oW : 0)
     string status = reState == 1 ? 'ARMED ' + (reDir == 1 ? 'LONG' : 'SHORT') + ' @ ' + str.tostring(reLevel, format.mintick) + ' | SL ' + str.tostring(reSL, format.mintick) + ' | TP ' + str.tostring(reTP, format.mintick) :
          reState == 2 ? 'OPEN RE-ENTRY ' + (reDir == 1 ? 'LONG' : 'SHORT') + ' @ ' + str.tostring(tEntry, format.mintick) + ' | SL ' + str.tostring(tSL, format.mintick) + ' | TP ' + str.tostring(reTP, format.mintick) :
-         oState != 0 ? 'FLAT (virtual original open)' : 'FLAT'
-    row(0, 'ICT Strategy B — GOLD_5M', timeframe.period == '5' ? 'locked, re-entry only' : '⚠ use a 5-minute chart', timeframe.period == '5' ? color.yellow : color.red)
-    row(1, 'Re-entry trades', str.tostring(reN), color.white)
-    row(2, 'Win %', reN > 0 ? str.tostring(100.0 * reW / reN, '#.0') + '%' : '-', color.white)
-    row(3, 'Profit factor', na(pf) ? '-' : str.tostring(pf, '#.00'), na(pf) ? color.white : pf >= 1 ? color.lime : color.red)
-    row(4, 'Net return (compounded)', str.tostring(netPct, '#.00') + '%', netPct >= 0 ? color.lime : color.red)
-    row(5, 'Max drawdown', str.tostring(100 * reDD, '#.00') + '%', color.white)
-    row(6, 'Net points | avg R', str.tostring(rePts, '#.##') + ' | ' + (reN > 0 ? str.tostring(reRsum / reN, '#.00') + 'R' : '-'), color.white)
-    row(7, 'Virtual originals', str.tostring(oN) + ' (' + (oN > 0 ? str.tostring(100.0 * oW / oN, '#.0') : '-') + '% won)', color.gray)
-    row(8, 'Funnel', 'armed ' + str.tostring(fArmed) + ' | filled ' + str.tostring(fFilled) + ' | cx signal ' + str.tostring(cxSignal) + ' | cx session ' + str.tostring(cxSession), color.gray)
-    row(9, 'Status now', status, reState == 0 ? color.white : color.orange)
+         oState == 1 ? 'SIGNAL ' + (oDir == 1 ? 'LONG' : 'SHORT') + ' — entry next bar | SL ' + str.tostring(oSL, format.mintick) + ' | TP ' + str.tostring(oTP, format.mintick) :
+         oState == 2 ? 'OPEN ' + (oDir == 1 ? 'LONG' : 'SHORT') + ' @ ' + str.tostring(oEntry, format.mintick) + ' | SL ' + str.tostring(oSL, format.mintick) + ' | TP ' + str.tostring(oTP, format.mintick) : 'FLAT'
+    row(0, 'ICT Strategy B — GOLD_5M', timeframe.period == '5' ? (tradeOrig ? 'original + re-entry' : 're-entry only') : '⚠ use a 5-minute chart', timeframe.period == '5' ? color.yellow : color.red)
+    row(1, 'ALL — trades | win %', str.tostring(cN) + ' | ' + (cN > 0 ? str.tostring(100.0 * cW / cN, '#.0') + '%' : '-'), color.white)
+    row(2, 'ALL — profit factor', pfTxt(cpf), pfCol(cpf))
+    row(3, 'ALL — net return | max DD', str.tostring(100 * (cEq - 1), '#.00') + '% | ' + str.tostring(100 * cDD, '#.00') + '%', cEq >= 1 ? color.lime : color.red)
+    row(4, 'ALL — net points', str.tostring(rePts + (tradeOrig ? oPts : 0.0), '#.##'), color.white)
+    row(5, 'Original — trades | win %', str.tostring(oN) + ' | ' + (oN > 0 ? str.tostring(100.0 * oW / oN, '#.0') + '%' : '-') + (tradeOrig ? '' : ' (not traded)'), tradeOrig ? color.white : color.gray)
+    row(6, 'Original — PF | net | DD', pfTxt(opf) + ' | ' + str.tostring(100 * (oEq - 1), '#.00') + '% | ' + str.tostring(100 * oDD, '#.00') + '%', pfCol(opf))
+    row(7, 'Re-entry — trades | win %', str.tostring(reN) + ' | ' + (reN > 0 ? str.tostring(100.0 * reW / reN, '#.0') + '%' : '-'), color.white)
+    row(8, 'Re-entry — PF | net | DD', pfTxt(pf) + ' | ' + str.tostring(netPct, '#.00') + '% | ' + str.tostring(100 * reDD, '#.00') + '%', pfCol(pf))
+    row(9, 'Re-entry — points | avg R', str.tostring(rePts, '#.##') + ' | ' + (reN > 0 ? str.tostring(reRsum / reN, '#.00') + 'R' : '-'), color.white)
+    row(10, 'Funnel', 'armed ' + str.tostring(fArmed) + ' | filled ' + str.tostring(fFilled) + ' | cx signal ' + str.tostring(cxSignal) + ' | cx session ' + str.tostring(cxSession), color.gray)
+    row(11, 'Status now', status, reState == 0 and oState == 0 ? color.white : color.orange)
