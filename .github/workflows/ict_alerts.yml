@@ -18,12 +18,12 @@ on:
         description: 'Send "ICT: Telegram test ping" and exit'
         type: boolean
         default: false
-  # Automatic runs every 30 minutes (:07 and :37, just after candles close; GitHub may start
-  # scheduled runs a few minutes late). Each run counts as >= 1 minute, so this is ~1,500
-  # minutes/month: inside the 2,000 free minutes of a private repo on the Free plan.
-  # Every 15 min (~2,900) or 5 min (~8,600) exceeds the free quota unless the repo is public.
+  # Automatic runs every 5 minutes (:01, :06, :11 ... just after each 5m candle closes; GitHub
+  # may start scheduled runs a few minutes late or skip one under load). Free because the repo
+  # is PUBLIC (standard GitHub-hosted runners are free for public repos). If the repo is ever
+  # made private again, switch to "7,37 * * * *" (every 30 min) to stay inside the free quota.
   schedule:
-    - cron: "7,37 * * * *"
+    - cron: "1-59/5 * * * *"
 
 permissions:
   contents: write

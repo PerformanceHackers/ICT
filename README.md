@@ -114,8 +114,8 @@ alerts. A failed Telegram send is retried on the next run without duplicates.
 GitHub: add repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, then
 Actions → **ICT alerts** → Run workflow (inputs `dry_run`, `test_telegram`). Runs on
 `ubuntu-slim`, installs only `requirements-live.txt` (cached), and commits
-`live_bot/state.json` to `main` with `[skip ci]`. It runs automatically every 30 minutes
-(:07 and :37 UTC, ~1,500 free minutes/month for a private repo) and on demand. The backtest workflow `ICT` is manual-only.
+`live_bot/state.json` to `main` with `[skip ci]`. It runs automatically every 5 minutes
+(:01, :06, :11 ... UTC; free because the repo is public) and on demand. The backtest workflow `ICT` is manual-only.
 
 ## Pine Script (`pine/ICT_Strategy_B.pine`)
 TradingView strategy (Pine v5) for Strategy B as locked on 2026-12-11: original + re-entry trades
