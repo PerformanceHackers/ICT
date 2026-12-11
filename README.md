@@ -118,17 +118,14 @@ Actions → **ICT alerts** → Run workflow (inputs `dry_run`, `test_telegram`).
 alerts only arrive when the workflow runs. The backtest workflow `ICT` is manual-only.
 
 ## Pine Script (`pine/ICT_Strategy_B.pine`)
-Note: this multi-preset script predates the 2026-12-11 switch to original + re-entry setups
-(it still has the old 4 presets and trades re-entries only).
-Final TradingView strategy (Pine v5) for Strategy B as locked: re-entry trades only, Asia
-20-00 / London 02-05 / NY 08-11 ON, Skip Window 09-10 OFF, presets for USTECH100_2H, GALA_1H,
-DOUBLEZERO_30M (ATR, all sessions) and GOLD_5M (fixed points, sessions only), auto-detected
-from the chart. Original LT BoS trades run as virtual trades that arm the re-entry; only
-re-entries are real orders, so the Strategy Tester reports re-entries only. The on-chart table
-uses the locked engine and costs. `pine/barwise_reference.py` mirrors the script's bar-by-bar
-engine and `tests/test_pine_reference.py` proves it matches the backtest trade for trade.
-Alerts: one TradingView alert on "alert() function calls only" sends the same `ICT:` messages
-as the Telegram bot.
+TradingView strategy (Pine v5) for Strategy B as locked on 2026-12-11: original + re-entry trades
+are both real orders ("Trade Original Signals" toggle), Asia 20-00 / London 02-05 / NY 08-11 ON,
+Skip Window 09-10 OFF. Presets auto-detected from the chart: USTECH100_2H (ATR, all sessions),
+JUP_1H and SILVER_15M (ATR, sessions only), GOLD_5M and GOLD_15M (fixed points, sessions only).
+Lean build (no per-bar string parsing or short-term drawings) so it fits TradingView's
+calculation-time limits. Same engine as `pine/barwise_reference.py`, which
+`tests/test_pine_reference.py` proves matches the backtest trade for trade on all 5 setups.
+One TradingView alert on "alert() function calls only" sends the same `ICT:` messages as the bot.
 
 Lean single-setup build for GOLD_5M (XAU/USD 5m): `pine/ICT_Strategy_B_XAU_5m.pine` — same engine, no per-bar string
 parsing or ST drawings, so it stays within TradingView calculation-time limits.
