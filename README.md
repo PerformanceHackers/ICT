@@ -1,8 +1,8 @@
 # ICT — Strategy B (ICT LT BoS Reversal v4, re-entry after SL)
 
-**Strategy B only.** Locked setups (re-entry trades only; sessions America/New_York: Asia 20-00,
-London 02-05, NY 08-11 ON; Skip Window 09-10 OFF): `USTECH100_2H`, `GALA_1H`, `DOUBLEZERO_30M`,
-`GOLD_5M` — see `locked/locked_setups.json` and `python run_locked.py`.
+**Strategy B only.** Locked setups (original + re-entry trades; sessions America/New_York: Asia 20-00,
+London 02-05, NY 08-11 ON; Skip Window 09-10 OFF): `USTECH100_2H`, `JUP_1H`, `GOLD_5M`,
+`SILVER_15M`, `GOLD_15M` — see `locked/locked_setups.json` and `python run_locked.py`.
 Strategy A (v2) is abandoned and not run; `strategy_a.py` remains only because B's original
 entries reuse its `open_trade()`.
 
@@ -68,10 +68,13 @@ Flags: `fetch_data.py --only-class crypto|fx|us|nse|... --symbols A,B --refresh`
   London 02:00–05:00 ON, NY 08:00–11:00 ON, Skip Window 09:00–10:00 OFF (America/New_York).
   Strategy A keeps v2 defaults (London OFF, Skip ON). Applies in `pine_strict`; `all_sessions` ignores sessions.
 * **Strategy A abandoned (2026-12-11):** `STRATEGIES = ["B_v4"]`; reports contain Strategy B only.
-* **Locked setups** (`run_locked.py`, snapshot in `locked/locked_setups.json`): US Tech 100 2h,
-  GALA 1h and DoubleZero 30m (atr_scaled/all_sessions), and Gold 5m (fixed_points/pine_strict).
+* **Scoring (2026-12-11):** Strategy B is scored on original + re-entry trades combined
+  (`B_METRIC_SCOPE = "combined"`; `ICT_B_METRIC_SCOPE=reentry_only` restores the old scoring).
+* **Locked setups** (`run_locked.py`, snapshot in `locked/locked_setups.json`): US Tech 100 2h
+  (atr_scaled/all_sessions), JUP 1h and Silver 15m (atr_scaled/pine_strict), Gold 5m and Gold 15m
+  (fixed_points/pine_strict). Trade logs have a `Type` column (ORIGINAL / RE-ENTRY).
   `python run_locked.py` reruns them from the snapshot and writes `results/locked_report.xlsx`
-  (summary, frozen settings, re-entry trade log per setup); `--freeze` re-snapshots deliberately.
+  (summary, frozen settings, trade log per setup); `--freeze` re-snapshots deliberately.
 
 ## GitHub (`ICT`)
 Upload this folder as a repository named `ICT` (everything except what `.gitignore` excludes;
@@ -83,24 +86,25 @@ Upload this folder as a repository named `ICT` (everything except what `.gitigno
 | schedule (Mondays 01:30 UTC) | today (UTC) | rolling run with fresh data |
 | manual "Run workflow" | `end_date` input (empty = locked) | as above |
 
-Each run fetches only the 4 locked symbols (cached between runs), runs `pytest`, runs
+Each run fetches only the locked symbols (cached between runs), runs `pytest`, runs
 `run_locked.py`, writes a summary table to the job page and uploads `locked_report.xlsx` as an
 artifact. Locally the same rolling run is `BACKTEST_END_DATE=2027-01-01 python run_locked.py`.
-Strategy B rules are enforced by `validate_frozen()` in `run_locked.py`: re-entry trades only,
+Strategy B rules are enforced by `validate_frozen()` in `run_locked.py`: original + re-entry trades,
 Asia 20-00 / London 02-05 / NY 08-11 ON, Skip Window 09-10 OFF, setups
-USTECH100_2H, GALA_1H, DOUBLEZERO_30M, GOLD_5M.
+USTECH100_2H, JUP_1H, GOLD_5M, SILVER_15M, GOLD_15M.
 
 ## Live Telegram alerts (`live_bot/`, workflow `ICT alerts`)
-`python -m live_bot` fetches the latest **completed** candles for the 4 locked setups
+`python -m live_bot` fetches the latest **completed** candles for the 5 locked setups
 (Binance via `data-api.binance.vision`; Dukascopy native 5m/1h candles, identical to the
 backtest's 1m resample), replays Strategy B with the parameters in `locked/locked_setups.json`
 (180 days intraday + 600 days daily; 90 days already reproduces the full backtest exactly) and
-compares the result with `live_bot/state.json`. Original trades are tracked but not alerted.
+compares the result with `live_bot/state.json`. 
 
-Alerts (all prefixed `ICT:`): re-entry **ARMED** (direction, trigger level, swing SL, TP),
+Alerts (all prefixed `ICT:`): original **NEW TRADE SIGNAL** (on the signal bar's close; enter
+at market on the next bar open, with SL/TP) and **TRADE EXIT** (TP/SL hit); re-entry **ARMED** (direction, trigger level, swing SL, TP),
 **FILLED** (entry, SL, TP), **EXIT** (TP/SL hit, net points, R). The first run (no
 `state.json`) sends one `ICT: Bot initialized — current status summary` with each setup's
-FLAT / ARMED / OPEN RE-ENTRY status and marks history as seen, so restarts never replay old
+FLAT / SIGNAL / OPEN ORIGINAL / ARMED / OPEN RE-ENTRY status and marks history as seen, so restarts never replay old
 alerts. A failed Telegram send is retried on the next run without duplicates.
 
     TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... python -m live_bot
@@ -114,6 +118,8 @@ Actions → **ICT alerts** → Run workflow (inputs `dry_run`, `test_telegram`).
 alerts only arrive when the workflow runs. The backtest workflow `ICT` is manual-only.
 
 ## Pine Script (`pine/ICT_Strategy_B.pine`)
+Note: this multi-preset script predates the 2026-12-11 switch to original + re-entry setups
+(it still has the old 4 presets and trades re-entries only).
 Final TradingView strategy (Pine v5) for Strategy B as locked: re-entry trades only, Asia
 20-00 / London 02-05 / NY 08-11 ON, Skip Window 09-10 OFF, presets for USTECH100_2H, GALA_1H,
 DOUBLEZERO_30M (ATR, all sessions) and GOLD_5M (fixed points, sessions only), auto-detected

@@ -1,4 +1,4 @@
-"""Locked Strategy B (v4, re-entry trades only) setups.
+"""Locked Strategy B (v4) setups, scored on ORIGINAL + RE-ENTRY trades.
 
     python run_locked.py --freeze    # snapshot setups + every parameter + baseline -> locked/locked_setups.json
     python run_locked.py             # rerun the locked setups FROM THE SNAPSHOT, compare to baseline,
@@ -26,17 +26,22 @@ from strategy_common import CostModel, compute_metrics, extended_metrics, risk_d
 
 LOCK_FILE = C.ROOT / "locked" / "locked_setups.json"
 
-# Setups chosen by the user on 2026-12-11 (Silver 15m removed, GALA 1h and 2Z 30m added).
+# Setups chosen by the user on 2026-12-11 from the combined (original + re-entry) full scan.
+# GALA 1h and 2Z 30m dropped (their original trades lose money); XAU 15m all_sessions not added
+# because it is the same market/timeframe as GOLD_15M (pine_strict, better on every metric).
 LOCKED_SETUPS = [
     {"id": "USTECH100_2H", "asset": "USATECH.IDX/USD", "timeframe": "2h",
      "risk_mode": "atr_scaled", "session_mode": "all_sessions"},
-    {"id": "GALA_1H", "asset": "GALAUSDT", "timeframe": "1h",
-     "risk_mode": "atr_scaled", "session_mode": "all_sessions"},
-    {"id": "DOUBLEZERO_30M", "asset": "2ZUSDT", "timeframe": "30m",
-     "risk_mode": "atr_scaled", "session_mode": "all_sessions"},
+    {"id": "JUP_1H", "asset": "JUPUSDT", "timeframe": "1h",
+     "risk_mode": "atr_scaled", "session_mode": "pine_strict"},
     {"id": "GOLD_5M", "asset": "XAU/USD", "timeframe": "5m",
      "risk_mode": "fixed_points", "session_mode": "pine_strict"},
+    {"id": "SILVER_15M", "asset": "XAG/USD", "timeframe": "15m",
+     "risk_mode": "atr_scaled", "session_mode": "pine_strict"},
+    {"id": "GOLD_15M", "asset": "XAU/USD", "timeframe": "15m",
+     "risk_mode": "fixed_points", "session_mode": "pine_strict"},
 ]
+SCOPE_LABEL = "ORIGINAL + RE-ENTRY trades"
 METRIC_KEYS = ["trades", "win_rate", "pf", "pf_gross", "pf_ex_top3", "net_return", "net_points",
                "max_dd", "worst_trade", "expectancy_r", "years_won", "full_years"]
 
@@ -85,12 +90,15 @@ def run_setup(setup: dict, frozen: dict) -> tuple[dict, pd.DataFrame, dict]:
     if len(bars) < 10:
         raise RuntimeError(f"No cached data for {setup['asset']} {tf}; run fetch_data.py first")
     trades, funnel = simulate(setup, frozen, bars, load_daily(asset))
-    re = [t for t in trades if t["kind"] == "re"]
-    m = compute_metrics(re) | extended_metrics(re, bars.index)
+    m = compute_metrics(trades) | extended_metrics(trades, bars.index)
     m = {k: m[k] for k in METRIC_KEYS} | {f"funnel_{k}": v for k, v in funnel.items()}
+    for kind, tag in (("orig", "orig"), ("re", "re")):
+        mk = compute_metrics([t for t in trades if t["kind"] == kind])
+        m |= {f"{tag}_trades": mk["trades"], f"{tag}_win_rate": mk["win_rate"], f"{tag}_pf": mk["pf"]}
     idx = bars.index
     log = pd.DataFrame([{
         "#": i + 1,
+        "Type": "ORIGINAL" if t["kind"] == "orig" else "RE-ENTRY",
         "Direction": "LONG" if t["dir"] == 1 else "SHORT",
         "Order Placed (UTC)": idx[t["signal_i"]],
         "Entry Time (UTC)": idx[t["entry_i"]],
@@ -98,7 +106,7 @@ def run_setup(setup: dict, frozen: dict) -> tuple[dict, pd.DataFrame, dict]:
         "Entry": t["entry"], "Exit": t["exit"], "Stop Loss": t["sl"], "Take Profit": t["tp"],
         "Risk (pts)": t["risk"], "Exit Reason": t["reason"],
         "PnL (pts)": t["pnl"], "Return %": 100 * t["ret"], "R": t["r"],
-    } for i, t in enumerate(re)])
+    } for i, t in enumerate(trades)])
     for c in ("Order Placed (UTC)", "Entry Time (UTC)", "Exit Time (UTC)"):
         if c in log:
             log[c] = pd.to_datetime(log[c]).dt.tz_localize(None)
@@ -110,7 +118,7 @@ def run_setup(setup: dict, frozen: dict) -> tuple[dict, pd.DataFrame, dict]:
 def freeze() -> dict:
     frozen = {
         "locked_on": str(date.today()),
-        "strategy": "B_v4 (ICT LT BoS Reversal v4) — RE-ENTRY trades only",
+        "strategy": f"B_v4 (ICT LT BoS Reversal v4) — {SCOPE_LABEL}",
         "setups": LOCKED_SETUPS,
         "strategy_params": dict(C.STRATEGY_PARAMS),
         "sessions_b": {k: list(v) for k, v in C.SESSIONS_B.items()},
@@ -139,14 +147,14 @@ def _base(v):
 # The user's Strategy B rules; a run fails if the snapshot ever deviates from them.
 REQUIRED_SESSIONS_B = {"asia": [1200, 1440, True], "london": [120, 300, True],
                        "ny": [480, 660, True], "skip": [540, 600, False]}
-REQUIRED_SETUP_IDS = ["USTECH100_2H", "GALA_1H", "DOUBLEZERO_30M", "GOLD_5M"]
+REQUIRED_SETUP_IDS = [s["id"] for s in LOCKED_SETUPS]
 
 
 def validate_frozen(frozen: dict) -> None:
-    """Guard rails: re-entry trades only, screenshot sessions, Skip Window 09:00-10:00 OFF."""
+    """Guard rails: original + re-entry scoring, screenshot sessions, Skip Window 09:00-10:00 OFF."""
     errors = []
-    if "RE-ENTRY trades only" not in frozen.get("strategy", ""):
-        errors.append("snapshot is not scored on re-entry trades only")
+    if SCOPE_LABEL not in frozen.get("strategy", ""):
+        errors.append(f"snapshot is not scored on {SCOPE_LABEL}")
     if frozen.get("sessions_b") != REQUIRED_SESSIONS_B:
         errors.append(f"sessions differ from the screenshot settings: {frozen.get('sessions_b')}")
     if frozen.get("session_tz") != "America/New_York":
@@ -172,7 +180,8 @@ def run_all(out: Path) -> pd.DataFrame:
         summary.append({
             "Setup": s["id"], "Coin": C.ASSET_NAMES.get(s["asset"], s["asset"]), "Ticker": s["asset"],
             "Timeframe": s["timeframe"], "Risk Mode": s["risk_mode"], "Session Mode": s["session_mode"],
-            "Re-entry Trades": m["trades"], "Profitable Trade %": m["win_rate"], "Profit Factor": m["pf"],
+            "Trades": m["trades"], "Original Trades": m["orig_trades"], "Original PF": m["orig_pf"],
+            "Re-entry Trades": m["re_trades"], "Re-entry PF": m["re_pf"], "Profitable Trade %": m["win_rate"], "Profit Factor": m["pf"],
             "PF before costs": m["pf_gross"], "PF ex Top 3": m["pf_ex_top3"],
             "Net Return %": m["net_return"], "Net Points": m["net_points"], "Max Drawdown %": m["max_dd"],
             "Worst Trade %": m["worst_trade"], "Expectancy R": m["expectancy_r"],
@@ -215,7 +224,7 @@ def _write_xlsx(path: Path, summary: pd.DataFrame, logs: dict, frozen: dict) -> 
         ("Costs (per side)", "; ".join(f"{k}: {v['commission_bps']:g}+{v['slippage_bps']:g} bps"
                                        for k, v in frozen["costs"].items())),
         ("Data window (FX/crypto)", f"{frozen['data_window']['fx_crypto_start']} → {frozen['data_window']['end_date']}"),
-        ("Scope", "Metrics and trade logs are RE-ENTRY trades only"),
+        ("Scope", f"Metrics and trade logs are {SCOPE_LABEL} (Type column)"),
     ], columns=["Setting", "Value"])
     sheets = {"Locked Summary": summary, "Locked Settings": settings} | \
              {f"Trades {k}"[:31]: v for k, v in logs.items()}
@@ -254,13 +263,14 @@ def main(argv=None):
     C.RESULTS_DIR.mkdir(parents=True, exist_ok=True)   # absent on a fresh checkout / CI runner
     out = C.RESULTS_DIR / "locked_report.xlsx"
     df = run_all(out)
-    cols = ["Setup", "Timeframe", "Risk Mode", "Session Mode", "Re-entry Trades", "Profitable Trade %",
+    cols = ["Setup", "Timeframe", "Risk Mode", "Session Mode", "Trades", "Original PF", "Re-entry PF",
+            "Profitable Trade %",
             "Profit Factor", "PF ex Top 3", "Net Return %", "Max Drawdown %", "Full Years Won",
             "Matches Baseline"]
     table = tabulate(df[cols], headers="keys", tablefmt="github", showindex=False, floatfmt=".2f")
     print(table)
     md = C.RESULTS_DIR / "locked_summary.md"
-    md.write_text(f"## ICT — Strategy B (v4) locked setups — re-entry trades only\n\n"
+    md.write_text(f"## ICT — Strategy B (v4) locked setups — original + re-entry trades\n\n"
                   f"Data end (exclusive): `{C.END_DATE}`. Sessions: Asia 20-00, London 02-05, "
                   f"NY 08-11 (America/New_York); Skip Window 09-10 OFF.\n\n{table}\n")
     print(f"-> {out}")

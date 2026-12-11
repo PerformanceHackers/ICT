@@ -1,9 +1,9 @@
-# ICT — Strategy B (ICT LT BoS Reversal v4) locked setups, RE-ENTRY trades only.
+# ICT — Strategy B (ICT LT BoS Reversal v4) locked setups, ORIGINAL + RE-ENTRY trades.
 # Sessions (America/New_York): Asia 20:00-00:00, London 02:00-05:00, NY 08:00-11:00 ON;
 # Skip Window 09:00-10:00 OFF. Settings come from locked/locked_setups.json and are validated
 # on every run (run_locked.py fails if they change).
 #
-# Locked setups: USTECH100_2H, GALA_1H, DOUBLEZERO_30M, GOLD_5M
+# Locked setups: USTECH100_2H, JUP_1H, GOLD_5M, SILVER_15M, GOLD_15M
 #
 # Trigger: manual only (Actions -> ICT -> Run workflow). No push trigger, so the live bot's
 # state commits (live_bot/state.json) never re-run this ~3-minute backtest.
@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  LOCKED_SYMBOLS: "USATECH.IDX/USD,GALAUSDT,2ZUSDT,XAU/USD"
+  LOCKED_SYMBOLS: "USATECH.IDX/USD,JUPUSDT,XAU/USD,XAG/USD"
   PYTHONUNBUFFERED: "1"
 
 jobs:

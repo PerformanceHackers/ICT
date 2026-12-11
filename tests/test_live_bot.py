@@ -86,10 +86,10 @@ def test_summary_lists_open_reentry_and_original(feed, tmp_path):
                                   {"state": "OPEN RE-ENTRY", "dir": "LONG", "entry": 3000.0, "sl": 2990.0,
                                    "tp": 3030.0, "since": "x"}),
                   "GALA_1H": snap("2026-12-11T11:00:00Z", [],
-                                  {"state": "FLAT", "original": {"dir": "SHORT", "entry": 0.02, "sl": 0.021,
-                                                                 "tp": 0.017, "since": "x"}})}
+                                  {"state": "OPEN ORIGINAL", "dir": "SHORT", "entry": 0.02, "sl": 0.021,
+                                       "tp": 0.017, "since": "x"})}
     sent, _, _ = cycle(feed, tmp_path / "s.json")
-    assert "OPEN RE-ENTRY LONG" in sent[0] and "original SHORT open" in sent[0]
+    assert "OPEN RE-ENTRY LONG" in sent[0] and "OPEN ORIGINAL SHORT" in sent[0]
 
 
 def test_init_send_failure_creates_no_state(feed, tmp_path):
@@ -265,5 +265,10 @@ def test_walk_forward_matches_backtest(tmp_path):
         t += pd.Timedelta(hours=1)
     fills = [m for m in sent if m.startswith("ICT: RE-ENTRY FILLED")]
     assert len(fills) == expected >= 3
+    # every original trade is alerted once, on its signal bar (before the entry bar opens)
+    orig = [t for t in full if t["kind"] == "orig" and b_end[t["signal_i"]] + pd.Timedelta(minutes=5) > start]
+    signals = [m for m in sent if m.startswith("ICT: NEW TRADE SIGNAL")]
+    assert len(signals) == len(orig) > 0
+    assert len([m for m in sent if m.startswith("ICT: TRADE EXIT")]) >= len(orig) - 1
     assert len(sent) == len(set(sent))
     assert sent[0].startswith("ICT: Bot initialized")

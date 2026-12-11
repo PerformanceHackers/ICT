@@ -6,11 +6,11 @@ import config as C
 from ict_structure import compute_features, entry_signals, session_arrays
 from pine.barwise_reference import run_barwise
 from resample import load_bars, load_daily
-from run_locked import load_frozen, simulate
+from run_locked import LOCKED_SETUPS, load_frozen, simulate
 from strategy_common import risk_distances
 
 
-@pytest.mark.parametrize("sid", ["USTECH100_2H", "GALA_1H", "DOUBLEZERO_30M", "GOLD_5M"])
+@pytest.mark.parametrize("sid", [s["id"] for s in LOCKED_SETUPS])
 def test_barwise_engine_matches_locked_backtest(sid):
     fr = load_frozen()
     s = next(x for x in fr["setups"] if x["id"] == sid)
@@ -37,4 +37,5 @@ def test_barwise_engine_matches_locked_backtest(sid):
     key = lambda t: (t["kind"], t["dir"], t["entry_i"], t["exit_i"], t["reason"])  # noqa: E731
     assert [key(t) for t in got] == [key(t) for t in ref]
     assert np.allclose([t["pnl"] for t in got], [t["pnl"] for t in ref])
-    assert sum(t["kind"] == "re" for t in got) == sum(t["kind"] == "re" for t in ref) > 20
+    assert sum(t["kind"] == "re" for t in got) == sum(t["kind"] == "re" for t in ref)
+    assert len(got) > 20

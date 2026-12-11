@@ -50,6 +50,18 @@ def _when(bar: str, setup: dict) -> str:
 
 
 def fmt_event(setup: dict, e: dict, status: dict | None = None) -> str:
+    if e["type"] == "SIGNAL":
+        return (f"{PREFIX}NEW TRADE SIGNAL — {_hdr(setup)}\n"
+                f"Direction: {e['dir']} — enter at market on the next bar open\n"
+                f"Signal close: {px(e['close'])}\nSL: {px(e['sl'])}\nTP: {px(e['tp'])}\n"
+                f"Time: {_when(e['bar'], setup)}")
+    if e["type"] == "ORIG_EXIT":
+        hit = "TP hit" if e["reason"] == "TP" else "SL hit"
+        tail = "\nRe-entry may arm at the SL level (separate alert)." if e["reason"] == "SL" else ""
+        return (f"{PREFIX}TRADE EXIT ({hit}) — {_hdr(setup)}\n"
+                f"Direction: {e['dir']}\nEntry: {px(e['entry'])} → Exit: {px(e['exit'])}\n"
+                f"Net: {e['pnl']:+.6g} pts | {e['ret_pct']:+.2f}% (after costs)\n"
+                f"Exit bar: {_when(e['bar'], setup)}{tail}")
     if e["type"] == "ARMED":
         sl = e["sl"]
         order = ""
@@ -82,14 +94,16 @@ def fmt_status_line(setup: dict, snap: dict) -> str:
         head += (f" {st['dir']} — trigger {px(st['level'])}, SL {px(st['sl'])}, TP {px(st['tp'])} ({o})")
     elif st["state"] == "OPEN RE-ENTRY":
         head += f" {st['dir']} — entry {px(st['entry'])}, SL {px(st['sl'])}, TP {px(st['tp'])}"
-    elif "original" in st:
-        o = st["original"]
-        head += f" (original {o['dir']} open @ {px(o['entry'])}, SL {px(o['sl'])} — arms re-entry if stopped)"
+    elif st["state"] == "OPEN ORIGINAL":
+        head += (f" {st['dir']} — entry {px(st['entry'])}, SL {px(st['sl'])}, TP {px(st['tp'])}"
+                 f" (re-entry arms if stopped)")
+    elif st["state"] == "SIGNAL":
+        head += f" {st['dir']} — enter next bar open, SL {px(st['sl'])}, TP {px(st['tp'])}"
     return head + f"\n   last closed bar: {snap['last_close'][:16].replace('T', ' ')} UTC"
 
 
 def fmt_summary(title: str, setups: list[dict], snaps: dict, errors: dict) -> str:
-    lines = [f"{PREFIX}{title}", "Strategy B (v4) — re-entry trades only", ""]
+    lines = [f"{PREFIX}{title}", "Strategy B (v4) — original + re-entry trades", ""]
     for s in setups:
         if s["id"] in snaps:
             lines.append(fmt_status_line(s, snaps[s["id"]]))

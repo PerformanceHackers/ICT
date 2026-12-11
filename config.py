@@ -171,9 +171,9 @@ RISK_MODES = ["fixed_points", "atr_scaled"]   # add "pct" to also screen percent
 # Strategy A (v2) abandoned on 2026-12-11: only Strategy B (v4) is screened and reported.
 # strategy_a.py stays because B's original entries share its logic. Add "A_v2" to re-enable.
 STRATEGIES = ["B_v4"]
-# Strategy B (v4) is scored on its RE-ENTRY trades only. Original trades still run (they arm the
-# re-entries) and are reported in Orig_* / Comb_* columns. Set "combined" for orig + re-entry.
-B_METRIC_SCOPE = os.environ.get("ICT_B_METRIC_SCOPE", "reentry_only")   # or "combined"
+# Strategy B (v4) is scored on ORIGINAL + RE-ENTRY trades combined (user decision 2026-12-11).
+# Orig_* / Re_* columns keep the split. ICT_B_METRIC_SCOPE=reentry_only restores the old scoring.
+B_METRIC_SCOPE = os.environ.get("ICT_B_METRIC_SCOPE", "combined")   # or "reentry_only"
 
 # ---------------------------------------------------------------------------
 # Screening criteria

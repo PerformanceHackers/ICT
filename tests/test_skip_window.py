@@ -29,16 +29,15 @@ def test_skip_toggle_only_changes_0900_1000_ny_bars():
     np.testing.assert_array_equal(a1, a2)
 
 
-def test_strategy_b_scored_on_reentry_trades_only():
+def test_strategy_b_scored_on_original_plus_reentry_trades():
     from run_screener import evaluate_pair
-    assert C.B_METRIC_SCOPE == "reentry_only"
+    assert C.B_METRIC_SCOPE == "combined"
     bars = random_bars(n=8000, seed=9, freq="5min", price=100.0)
     rows = evaluate_pair(bars, None, C.ASSETS["SOLUSDT"], "5m", risk_modes=["atr_scaled"])
     for r in (x for x in rows if x["Strategy"] == "B_v4"):
-        assert r["Total_Trades"] == r["Re_Trades"]
-        assert r["Comb_Trades"] == r["Orig_Trades"] + r["Re_Trades"]
-        assert (np.isnan(r["Win_Rate_%"]) and np.isnan(r["Re_Win_%"])) or r["Win_Rate_%"] == r["Re_Win_%"]
-        assert r["B_Metric_Scope"] == "reentry_only"
+        assert r["Total_Trades"] == r["Comb_Trades"] == r["Orig_Trades"] + r["Re_Trades"]
+        assert (np.isnan(r["Win_Rate_%"]) and np.isnan(r["Comb_Win_%"])) or r["Win_Rate_%"] == r["Comb_Win_%"]
+        assert r["B_Metric_Scope"] == "combined"
 
 
 def test_screener_applies_atr_min_risk_to_b_in_atr_mode_only():

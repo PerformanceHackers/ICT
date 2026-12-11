@@ -1,7 +1,7 @@
-# ICT alerts — live Telegram alerts for the 4 locked Strategy B setups
-# (USTECH100_2H, GALA_1H, DOUBLEZERO_30M, GOLD_5M; re-entry trades only, settings from
+# ICT alerts — live Telegram alerts for the 5 locked Strategy B setups
+# (USTECH100_2H, JUP_1H, GOLD_5M, SILVER_15M, GOLD_15M; original + re-entry trades, settings from
 # locked/locked_setups.json). Each run: fetch the latest completed candles, replay Strategy B,
-# send new "ICT:" alerts (ARMED / FILLED / EXIT), and commit live_bot/state.json back to main.
+# send new "ICT:" alerts (SIGNAL / TRADE EXIT / ARMED / FILLED / EXIT), and commit live_bot/state.json back to main.
 #
 # Secrets (Settings -> Secrets and variables -> Actions): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
 # Runner: ubuntu-slim (1 vCPU container, $0.002/min, 15-minute job cap).
