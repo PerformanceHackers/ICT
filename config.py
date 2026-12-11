@@ -173,7 +173,7 @@ RISK_MODES = ["fixed_points", "atr_scaled"]   # add "pct" to also screen percent
 STRATEGIES = ["B_v4"]
 # Strategy B (v4) is scored on its RE-ENTRY trades only. Original trades still run (they arm the
 # re-entries) and are reported in Orig_* / Comb_* columns. Set "combined" for orig + re-entry.
-B_METRIC_SCOPE = "reentry_only"
+B_METRIC_SCOPE = os.environ.get("ICT_B_METRIC_SCOPE", "reentry_only")   # or "combined"
 
 # ---------------------------------------------------------------------------
 # Screening criteria
