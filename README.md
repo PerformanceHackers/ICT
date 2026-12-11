@@ -112,3 +112,14 @@ Actions → **ICT alerts** → Run workflow (inputs `dry_run`, `test_telegram`).
 `ubuntu-slim`, installs only `requirements-live.txt` (cached), and commits
 `live_bot/state.json` to `main` with `[skip ci]`. A `schedule:` block is included commented out;
 alerts only arrive when the workflow runs. The backtest workflow `ICT` is manual-only.
+
+## Pine Script (`pine/ICT_Strategy_B.pine`)
+Final TradingView strategy (Pine v5) for Strategy B as locked: re-entry trades only, Asia
+20-00 / London 02-05 / NY 08-11 ON, Skip Window 09-10 OFF, presets for USTECH100_2H, GALA_1H,
+DOUBLEZERO_30M (ATR, all sessions) and GOLD_5M (fixed points, sessions only), auto-detected
+from the chart. Original LT BoS trades run as virtual trades that arm the re-entry; only
+re-entries are real orders, so the Strategy Tester reports re-entries only. The on-chart table
+uses the locked engine and costs. `pine/barwise_reference.py` mirrors the script's bar-by-bar
+engine and `tests/test_pine_reference.py` proves it matches the backtest trade for trade.
+Alerts: one TradingView alert on "alert() function calls only" sends the same `ICT:` messages
+as the Telegram bot.

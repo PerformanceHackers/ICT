@@ -1,0 +1,790 @@
+// This work is licensed under a Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0) https://creativecommons.org/licenses/by-nc-sa/4.0/
+// ©️ LuxAlgo (Adapted to Reversal Strategy by Syed)
+// v2: + Daily EMA50 trend filter, + NY skip window, defaults SL 8 / TP 30 fixed points
+// v4: + Re-entry after Stop Loss (new swing, re-enter at old SL / old entry, SL = new swing)
+//
+// ICT — FINAL (Strategy B, locked 2026-12-11)
+//   * RE-ENTRY TRADES ONLY: original LT BoS reversal trades run as VIRTUAL (paper) trades that arm the
+//     re-entry; only re-entries are sent as real orders, so the Strategy Tester shows re-entry results only.
+//   * Sessions (America/New_York): Asia 20:00-00:00, London 02:00-05:00, NY 08:00-11:00 ON; Skip Window
+//     09:00-10:00 OFF (09:00-10:00 trades allowed).
+//   * Locked setups (auto-detected from the chart, or pick one):
+//       USTECH100_2H    ATR-scaled (SL 1xATR14, TP 3.75xATR14), all sessions
+//       GALA_1H         ATR-scaled, all sessions
+//       DOUBLEZERO_30M  ATR-scaled, all sessions
+//       GOLD_5M         fixed points (SL 8 / TP 30 from signal close), sessions only (pine_strict)
+//     ATR mode also requires the re-entry SL distance >= 1 x ATR14 (min re-entry risk).
+//   * Engine = the Python backtest (strategy_b.py) bar for bar: decisions at bar close, orders fill on the
+//     next bar, gaps fill at the open, and SL wins when SL and TP are hit in the same bar.
+//     pine/barwise_reference.py mirrors this script and is tested trade-for-trade against the backtest.
+//   * Differences you may see vs the Python results: TradingView price feeds differ from Dukascopy/Binance,
+//     the 'D' bar boundary of your symbol sets the daily EMA, and the Strategy Tester's own intrabar fill
+//     model may pick TP on bars where both SL and TP are touched. The on-chart table uses the locked engine
+//     and the locked costs (bps per side) and is the number to compare.
+
+
+//@version=5
+strategy("ICT Strategy B (LT BoS Reversal v4) — locked, re-entry only", "ICT Strategy B",
+         overlay                 = true,
+         max_lines_count         = 500,
+         max_boxes_count         = 500,
+         max_labels_count        = 500,
+         initial_capital         = 100000,
+         default_qty_type        = strategy.fixed,
+         default_qty_value       = 1,
+         pyramiding              = 0,
+         process_orders_on_close = false,
+         calc_on_every_tick      = false,
+         commission_type         = strategy.commission.percent,
+         commission_value        = 0,
+         slippage                = 0)
+
+
+//---------------------------------------------------------------------------------------------------------------------
+// Settings
+//---------------------------------------------------------------------------------------------------------------------{
+
+display = display.all - display.status_line
+
+// --- Locked setup ---
+lockGroup    = 'ICT Locked Setup'
+presetIn     = input.string('Auto-detect from chart', 'Locked Setup', options = ['Auto-detect from chart', 'USTECH100_2H', 'GALA_1H', 'DOUBLEZERO_30M', 'GOLD_5M', 'Custom'], group = lockGroup, tooltip = 'Auto-detect: XAU + 5m = GOLD_5M, GALA + 1h = GALA_1H, 2Z + 30m = DOUBLEZERO_30M, NAS100/US100/USTEC/NDX/NQ + 2h = USTECH100_2H, anything else = Custom.')
+customRisk   = input.string('ATR Scaled', 'Custom: Risk Mode', options = ['ATR Scaled', 'Fixed Points'], group = lockGroup)
+customSess   = input.string('All Sessions', 'Custom: Session Mode', options = ['All Sessions', 'Sessions Only (pine_strict)'], group = lockGroup)
+customComm   = input.float(0.0, 'Custom: Commission (bps per side)', minval = 0.0, step = 0.1, group = lockGroup)
+customSlip   = input.float(0.0, 'Custom: Slippage (bps per side)', minval = 0.0, step = 0.1, group = lockGroup)
+
+// --- Risk ---
+riskGroup    = 'Risk (original trade SL / TP from the signal close)'
+slBuffer     = input.float(8.0, 'Fixed: SL (Points)', minval = 0.1, step = 0.5, group = riskGroup)
+tpPoints     = input.float(30.0, 'Fixed: TP (Points)', minval = 0.1, step = 0.5, group = riskGroup)
+atrLen       = input.int(14, 'ATR: Length', minval = 1, group = riskGroup)
+atrSlMult    = input.float(1.0, 'ATR: SL x ATR', minval = 0.01, step = 0.05, group = riskGroup)
+atrTpMult    = input.float(3.75, 'ATR: TP x ATR', minval = 0.01, step = 0.05, group = riskGroup)
+
+// --- Re-entry after Stop Loss ---
+reGroup      = 'Re-entry After Stop Loss'
+reLevelMode  = input.string('Original SL Level', 'Re-entry Level', options = ['Original SL Level', 'Original Entry Price'], group = reGroup)
+reTpMode     = input.string('Auto', 'Re-entry TP', options = ['Auto', 'Same TP as 1st Trade', 'Fixed Points from Re-entry Level'], group = reGroup, tooltip = 'Auto: SL-level re-entry -> TP = re-entry level -/+ TP distance (fixed: Re-entry TP Points; ATR: TP x ATR at the stop-out bar). Entry-price re-entry -> same TP as the 1st trade.')
+reTpPoints   = input.float(30.0, 'Fixed: Re-entry TP Points', minval = 0.1, step = 0.5, group = reGroup)
+reConfirm    = input.int(1, 'Swing Confirmation Bars', minval = 0, group = reGroup)
+maxRe        = input.int(1, 'Max Re-entries per Setup', minval = 1, group = reGroup)
+reSlBuffer   = input.float(0.0, 'Re-entry SL Buffer beyond Swing (Points)', minval = 0.0, step = 0.1, group = reGroup)
+reMinRisk    = input.float(0.0, 'Min Re-entry SL Distance (Points)', minval = 0.0, step = 0.1, group = reGroup)
+reMinRiskAtr = input.float(1.0, 'ATR: Min Re-entry SL Distance (x ATR)', minval = 0.0, step = 0.05, group = reGroup, tooltip = 'ATR mode only (locked: 1 x ATR14).')
+reExpiry     = input.int(0, 'Re-entry Expiry (bars, 0 = never)', minval = 0, group = reGroup)
+reMaxRisk    = input.float(0.0, 'Max Re-entry SL Distance (Points, 0 = off)', minval = 0.0, step = 0.5, group = reGroup)
+reSameSess   = input.bool(true, 'Re-entry only in same session as 1st trade (sessions mode)', group = reGroup)
+
+// --- Trend Filter ---
+trendGroup   = 'Trend Filter (Daily EMA)'
+useTrend     = input.bool(true, 'Use Daily EMA Trend Filter', group = trendGroup)
+emaLen       = input.int(50, 'EMA Length (days)', minval = 1, group = trendGroup)
+emaTf        = input.timeframe('D', 'EMA Timeframe', group = trendGroup)
+showEma      = input.bool(true, 'Show Daily EMA on Chart', group = trendGroup)
+
+// --- Sessions (locked to the screenshot settings) ---
+sessionGroup      = 'Session Settings (sessions mode only)'
+sessionTz         = input.string('America/New_York', 'Session Timezone', options = ['America/New_York', 'UTC', 'Europe/London', 'Asia/Tokyo', 'Asia/Kolkata'], group = sessionGroup)
+enableAsia        = input.bool(true, 'Asia Session', inline = 'asia', group = sessionGroup)
+asiaSession       = input.session('2000-0000', '', inline = 'asia', group = sessionGroup)
+asiaColor         = input.color(#9c27b0, '', inline = 'asia', group = sessionGroup)
+enableLondon      = input.bool(true, 'London Session', inline = 'lon', group = sessionGroup)
+londonSession     = input.session('0200-0500', '', inline = 'lon', group = sessionGroup)
+londonColor       = input.color(#ff9800, '', inline = 'lon', group = sessionGroup)
+enableNY          = input.bool(true, 'New York Session', inline = 'ny', group = sessionGroup)
+nySession         = input.session('0800-1100', '', inline = 'ny', group = sessionGroup)
+nyColor           = input.color(#2196f3, '', inline = 'ny', group = sessionGroup)
+enableSkip        = input.bool(false, 'Skip Window (no entries)', inline = 'skip', group = sessionGroup)
+skipSession       = input.session('0900-1000', '', inline = 'skip', group = sessionGroup)
+showSessionBg     = input.bool(true, 'Highlight Session Backgrounds', group = sessionGroup)
+showSessionBreaks = input.bool(true, 'Show Session Open Lines & Labels', group = sessionGroup)
+
+// --- Display ---
+visGroup     = 'Display'
+showTPSL     = input.bool(true, 'Show SL / TP / Re-entry Levels', group = visGroup)
+showOrig     = input.bool(true, 'Show Virtual Original Trades', group = visGroup)
+showStats    = input.bool(true, 'Show Stats Table', group = visGroup)
+statsPos     = input.string('Top Right', 'Table Position', options = ['Top Right', 'Top Left', 'Bottom Right', 'Bottom Left'], group = visGroup)
+
+// --- Market Structure Inputs ---
+generalGroup = 'Label Display Settings'
+labelMode    = input.string('BoS Only', 'Label Mode', options = ['BoS Only', 'BoS & CHoCH'], group = generalGroup, display = display)
+
+
+stGroup            = 'Short Term Structures (ST BoS)'
+stMarketStructures = input.bool(true, 'Enable ST BoS', group = stGroup)
+stMSText           = input.bool(true, 'Show Labels', group = stGroup)
+stMSLineStyle      = input.string('Dotted', 'Line Style', options = ['Solid', 'Dashed', 'Dotted'], group = stGroup, inline = 'LN', display = display)
+stMSLineWidth      = input.int(1, 'Width', minval = 1, group = stGroup, inline = 'LN', display = display)
+stBullMSColor      = input.color(#089981, 'Bullish Color', group = stGroup, inline = 'MS')
+stBearMSColor      = input.color(#f23645, 'Bearish Color', group = stGroup, inline = 'MS')
+
+
+ltGroup            = 'Long Term Structures (LT BoS)'
+ltMarketStructures = input.bool(true, 'Enable LT BoS', group = ltGroup)
+ltMSText           = input.bool(true, 'Show Labels', group = ltGroup)
+ltMSLineStyle      = input.string('Solid', 'Line Style', options = ['Solid', 'Dashed', 'Dotted'], group = ltGroup, inline = 'LN', display = display)
+ltMSLineWidth      = input.int(2, 'Width', minval = 1, group = ltGroup, inline = 'LN', display = display)
+ltBullMSColor      = input.color(#089981, 'Bullish Color', group = ltGroup, inline = 'MS')
+ltBearMSColor      = input.color(#f23645, 'Bearish Color', group = ltGroup, inline = 'MS')
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// User Defined Types
+//---------------------------------------------------------------------------------------------------------------------{
+
+
+type BAR
+    float   open  = open
+    float   high  = high
+    float   low   = low
+    float   close = close
+    int     index = bar_index
+
+
+type ICTMS
+    float   lastPrice
+    float   midPrice
+    float   prevPrice
+
+
+    int     lastIndex
+    int     midIndex
+    int     prevIndex
+
+
+    bool    isCrossed
+
+
+    line    msLine
+    box     msLabel
+
+
+type MS
+    int type = 0
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Generic Variables
+//---------------------------------------------------------------------------------------------------------------------{
+
+
+BAR bar = BAR.new()
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Functions / Methods
+//---------------------------------------------------------------------------------------------------------------------{
+
+
+lineStyle(styleInText) =>
+    switch styleInText
+        'Solid'     => line.style_solid
+        'Dotted'    => line.style_dotted
+        'Dashed'    => line.style_dashed
+
+
+queryPatterns(lastPrice, midPrice, prevPrice, isSwingHigh) =>
+    if isSwingHigh
+        prevPrice < midPrice and midPrice >= lastPrice
+    else
+        prevPrice > midPrice and midPrice <= lastPrice
+
+
+method queryPatterns(ICTMS this, isSwingHigh) =>
+    if isSwingHigh
+        this.prevPrice < this.midPrice and this.midPrice >= this.lastPrice
+    else
+        this.prevPrice > this.midPrice and this.midPrice <= this.lastPrice
+
+
+method updatePattern(ICTMS this, price, index) =>
+    this.isCrossed := false
+    this.prevPrice := this.midPrice, this.midPrice := this.lastPrice, this.lastPrice := price
+    this.prevIndex := this.midIndex, this.midIndex := this.lastIndex, this.lastIndex := index
+
+
+method setType(MS this, value) =>
+    this.type := value
+
+
+// Returns true on the exact bar a structure break is detected
+method renderStructures(ICTMS this, isBullish, marketStructure, termText, color, style, width, labelEnabled) =>
+    condition = isBullish ? bar.close > this.lastPrice : bar.close < this.lastPrice
+    bool triggered = false
+
+
+    if condition and not this.isCrossed
+        this.isCrossed := true
+        triggered := true
+        this.msLine := line.new(this.lastIndex, this.lastPrice, bar.index, this.lastPrice, color = color, style = lineStyle(style), width = width)
+
+
+        if labelEnabled
+            tag = labelMode == 'BoS Only' ? termText + '-BoS' : (marketStructure.type == (isBullish ? -1 : 1) ? termText + '-CHoCH' : termText + '-BoS')
+            this.msLabel := box.new(this.lastIndex, this.lastPrice, bar.index, this.lastPrice, color(na), bgcolor = color(na),
+                 text = tag, text_size = size.tiny, text_halign = text.align_left,
+                 text_valign = isBullish ? text.align_bottom : text.align_top, text_color = color.new(color, 17))
+
+
+        marketStructure.setType(isBullish ? 1 : -1)
+    triggered
+
+// Helper to draw clean session open line and label without compilation errors
+drawSessionBreak(sessionStart, sessionName, sessionColor) =>
+    if showSessionBreaks and sessionStart and timeframe.isintraday
+        line.new(bar.index, low, bar.index, high, extend = extend.both, color = color.new(sessionColor, 50), style = line.style_dashed, width = 1)
+        label.new(bar.index, high, text = sessionName, yloc = yloc.abovebar, style = label.style_none, textcolor = sessionColor, size = size.small)
+
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Locked setup resolution
+//---------------------------------------------------------------------------------------------------------------------{
+
+tkU   = str.upper(syminfo.ticker)
+tfP   = timeframe.period
+isNas = str.contains(tkU, 'NAS100') or str.contains(tkU, 'US100') or str.contains(tkU, 'USTEC') or str.contains(tkU, 'NDX') or str.contains(tkU, 'USATECH') or str.startswith(tkU, 'NQ')
+autoPreset = str.contains(tkU, 'XAU') and tfP == '5' ? 'GOLD_5M' :
+     str.contains(tkU, 'GALA') and tfP == '60' ? 'GALA_1H' :
+     str.startswith(tkU, '2Z') and tfP == '30' ? 'DOUBLEZERO_30M' :
+     isNas and tfP == '120' ? 'USTECH100_2H' : 'Custom'
+preset = presetIn == 'Auto-detect from chart' ? autoPreset : presetIn
+
+// risk mode / session mode / costs (bps per side) exactly as locked
+riskAtr  = preset == 'GOLD_5M' ? false : preset == 'Custom' ? customRisk == 'ATR Scaled' : true
+strictS  = preset == 'GOLD_5M' ? true : preset == 'Custom' ? customSess == 'Sessions Only (pine_strict)' : false
+commBps  = preset == 'GOLD_5M' ? 0.3 : preset == 'USTECH100_2H' ? 0.0 : (preset == 'GALA_1H' or preset == 'DOUBLEZERO_30M') ? 10.0 : customComm
+slipBps  = preset == 'GOLD_5M' ? 1.5 : preset == 'USTECH100_2H' ? 1.0 : (preset == 'GALA_1H' or preset == 'DOUBLEZERO_30M') ? 3.0 : customSlip
+expectTf = preset == 'GOLD_5M' ? '5' : preset == 'GALA_1H' ? '60' : preset == 'DOUBLEZERO_30M' ? '30' : preset == 'USTECH100_2H' ? '120' : tfP
+tfOk     = expectTf == tfP
+commF    = commBps * 1e-4
+slipF    = slipBps * 1e-4
+
+useSLLevel = reLevelMode == 'Original SL Level'
+useSameTP  = reTpMode == 'Same TP as 1st Trade' or (reTpMode == 'Auto' and not useSLLevel)
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Sessions — by bar OPEN time in the session timezone (start <= t < end), like the Python backtest
+//---------------------------------------------------------------------------------------------------------------------{
+
+sessStart(s) => int(str.tonumber(str.substring(s, 0, 2))) * 60 + int(str.tonumber(str.substring(s, 2, 4)))
+sessEnd(s)   => int(str.tonumber(str.substring(s, 5, 7))) * 60 + int(str.tonumber(str.substring(s, 7, 9)))
+
+inWin(int m, int s, int e) =>
+    s <= e ? (m >= s and m < e) : (m >= s or m < e)
+
+// last bar (by clock) that opens inside the window: an order placed now could only fill after it ends
+lastBarOf(int m, int s, int e, float tfMin) =>
+    int lenMin = (e - s + 1440) % 1440
+    lenMin := lenMin == 0 ? 1440 : lenMin
+    inWin(m, s, e) and ((m - s + 1440) % 1440) + tfMin >= lenMin
+
+tfMin    = timeframe.in_seconds(timeframe.period) / 60.0
+barMin   = hour(time, sessionTz) * 60 + minute(time, sessionTz)
+aS = sessStart(asiaSession)
+aE = sessEnd(asiaSession)
+lS = sessStart(londonSession)
+lE = sessEnd(londonSession)
+nS = sessStart(nySession)
+nE = sessEnd(nySession)
+kS = sessStart(skipSession)
+kE = sessEnd(skipSession)
+
+intra    = timeframe.isintraday
+inAsia   = intra and inWin(barMin, aS, aE)
+inLondon = intra and inWin(barMin, lS, lE)
+inNY     = intra and inWin(barMin, nS, nE)
+inSkip   = intra and enableSkip and inWin(barMin, kS, kE)
+sessId   = inAsia ? 1 : inLondon ? 2 : inNY ? 3 : 0
+lastAsia   = intra and lastBarOf(barMin, aS, aE, tfMin)
+lastLondon = intra and lastBarOf(barMin, lS, lE, tfMin)
+lastNY     = intra and lastBarOf(barMin, nS, nE, tfMin)
+
+allowedStrict = ((enableAsia and inAsia) or (enableLondon and inLondon) or (enableNY and inNY)) and not inSkip
+isAllowed     = strictS ? allowedStrict : true
+
+asiaStart   = inAsia and not inAsia[1]
+londonStart = inLondon and not inLondon[1]
+nyStart     = inNY and not inNY[1]
+
+sessionBgColor = not showSessionBg or not intra or not strictS ? na :
+     inSkip   ? color.new(color.gray, 85)  :
+     inNY     ? color.new(nyColor, 90)     :
+     inLondon ? color.new(londonColor, 90) :
+     inAsia   ? color.new(asiaColor, 90)   : na
+bgcolor(sessionBgColor, title = "Session Background")
+
+drawSessionBreak(asiaStart and strictS, "Asia Open", asiaColor)
+drawSessionBreak(londonStart and strictS, "London Open", londonColor)
+drawSessionBreak(nyStart and strictS, "NY Open", nyColor)
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Trend Filter - Daily EMA of COMPLETED daily bars (yesterday's value, no repaint)
+//---------------------------------------------------------------------------------------------------------------------{
+
+dailyEma   = request.security(syminfo.tickerid, emaTf, ta.ema(close, emaLen)[1], lookahead = barmerge.lookahead_on)
+trendLong  = not useTrend or na(dailyEma) or close > dailyEma
+trendShort = not useTrend or na(dailyEma) or close < dailyEma
+plot(showEma and useTrend ? dailyEma : na, "Daily EMA", color = color.new(color.orange, 0), linewidth = 2)
+
+atr = ta.atr(atrLen)
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Calculations - Short Term Market Structures (ST BoS)
+//---------------------------------------------------------------------------------------------------------------------{
+
+
+var ICTMS stLow  = ICTMS.new()
+var ICTMS stHigh = ICTMS.new()
+var MS stMS = MS.new()
+
+
+if queryPatterns(bar.low, bar.low[1], bar.low[2], false)
+    stLow.updatePattern(bar.low[1], bar.index[1])
+
+
+if queryPatterns(bar.high, bar.high[1], bar.high[2], true)
+    stHigh.updatePattern(bar.high[1], bar.index[1])
+
+
+if stMarketStructures
+    stLow.renderStructures(false, stMS, 'ST', stBearMSColor, stMSLineStyle, stMSLineWidth, stMSText)
+    stHigh.renderStructures(true, stMS, 'ST', stBullMSColor, stMSLineStyle, stMSLineWidth, stMSText)
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Calculations - Intermediate Term Swings (Internal only, required to detect LT swings)
+//---------------------------------------------------------------------------------------------------------------------{
+
+
+var ICTMS itLow  = ICTMS.new()
+var ICTMS itHigh = ICTMS.new()
+
+
+cITL = stLow.queryPatterns(false)
+if cITL and cITL != cITL[1]
+    itLow.updatePattern(stLow.midPrice, stLow.midIndex)
+
+
+cITH = stHigh.queryPatterns(true)
+if cITH and cITH != cITH[1]
+    itHigh.updatePattern(stHigh.midPrice, stHigh.midIndex)
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Calculations - Long Term Market Structures (LT BoS)
+//---------------------------------------------------------------------------------------------------------------------{
+
+
+var ICTMS ltLow  = ICTMS.new()
+var ICTMS ltHigh = ICTMS.new()
+var MS ltMS = MS.new()
+
+
+cLTL = itLow.queryPatterns(false)
+if cLTL and cLTL != cLTL[1]
+    ltLow.isCrossed := false
+    ltLow.lastPrice := itLow.midPrice
+    ltLow.lastIndex := itLow.midIndex
+
+
+cLTH = itHigh.queryPatterns(true)
+if cLTH and cLTH != cLTH[1]
+    ltHigh.isCrossed := false
+    ltHigh.lastPrice := itHigh.midPrice
+    ltHigh.lastIndex := itHigh.midIndex
+
+
+// Detect LT BoS triggers
+ltLowBroken  = ltLow.renderStructures(false, ltMS, 'LT', ltBearMSColor, ltMSLineStyle, ltMSLineWidth, ltMSText)
+ltHighBroken = ltHigh.renderStructures(true, ltMS, 'LT', ltBullMSColor, ltMSLineStyle, ltMSLineWidth, ltMSText)
+
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// LT BoS signal (raw, before the flat check). Short has priority, as in v4.
+//---------------------------------------------------------------------------------------------------------------------{
+
+sigShort = isAllowed and ltHighBroken and trendShort
+sigLong  = isAllowed and ltLowBroken and trendLong and not sigShort
+sigAny   = sigShort or sigLong
+
+slDist   = riskAtr ? atr * atrSlMult : slBuffer
+tpDist   = riskAtr ? atr * atrTpMult : tpPoints
+reTpDist = riskAtr ? tpDist : reTpPoints
+minRisk  = riskAtr ? math.max(reMinRisk, nz(atr) * reMinRiskAtr) : reMinRisk
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Locked engine (= strategy_b.py bar for bar; mirrored by pine/barwise_reference.py)
+//---------------------------------------------------------------------------------------------------------------------{
+
+type Engine
+    // virtual ORIGINAL trade: 0 none, 1 entry pending (next bar open), 2 open
+    int    oState    = 0
+    int    oDir      = 0
+    float  oSL
+    float  oTP
+    float  oEntry
+    int    oSess     = 0
+    // re-entry machine: 0 idle, 1 armed, 2 re-entry trade open
+    int    reState   = 0
+    int    reDir     = 0
+    float  reLevel
+    float  reTP
+    float  reExt
+    float  reSL
+    int    reExtBar  = 0
+    int    reArmBar  = 0
+    int    reCount   = 0
+    bool   fresh     = false
+    // order resting for the NEXT bar
+    bool   ordActive = false
+    bool   ordLimit  = false
+    float  ordSL
+    float  ordRisk
+    // open re-entry trade
+    float  tEntry
+    float  tSL
+    float  tRisk
+    // stats: re-entries (scored) and virtual originals (not scored)
+    int    reN       = 0
+    int    reW       = 0
+    int    reRn      = 0
+    float  reGP      = 0.0
+    float  reGL      = 0.0
+    float  rePts     = 0.0
+    float  reRsum    = 0.0
+    float  reEq      = 1.0
+    float  rePeak    = 1.0
+    float  reDD      = 0.0
+    int    oN        = 0
+    int    oW        = 0
+    int    fArmed    = 0
+    int    fFilled   = 0
+    int    cxSignal  = 0
+    int    cxSession = 0
+    int    cxExpiry  = 0
+    int    cxWide    = 0
+    int    cxInvalid = 0
+    // per-bar events
+    string msg       = ''
+    bool   evArmed   = false
+    bool   evFilled  = false
+    bool   evExit    = false
+    bool   evOrigSig = false
+    bool   evOrigEnd = false
+
+pxs(float v) => str.tostring(v, format.mintick)
+dirs(int d) => d == 1 ? 'LONG' : 'SHORT'
+
+resolveExit(float o_, float h_, float l_, int d, float sl, float tp) =>
+    // -> [price, reason] reason 1 = SL, 2 = TP, 0 = none. Gaps fill at the open; SL first.
+    float px = na
+    int rsn = 0
+    if d == 1
+        if o_ <= sl
+            px := o_, rsn := 1
+        else if o_ >= tp
+            px := o_, rsn := 2
+        else if l_ <= sl
+            px := sl, rsn := 1
+        else if h_ >= tp
+            px := tp, rsn := 2
+    else
+        if o_ >= sl
+            px := o_, rsn := 1
+        else if o_ <= tp
+            px := o_, rsn := 2
+        else if h_ >= sl
+            px := sl, rsn := 1
+        else if l_ <= tp
+            px := tp, rsn := 2
+    [px, rsn]
+
+tryFill(int d, bool isLimit, float level, float o_, float h_, float l_) =>
+    // -> [fill price (na = no fill), gapped]
+    float px = na
+    bool gap = false
+    if d == -1
+        if isLimit
+            if o_ >= level
+                px := o_, gap := true
+            else if h_ >= level
+                px := level
+        else
+            if o_ <= level
+                px := o_, gap := true
+            else if l_ <= level
+                px := level
+    else
+        if isLimit
+            if o_ <= level
+                px := o_, gap := true
+            else if l_ <= level
+                px := level
+        else
+            if o_ >= level
+                px := o_, gap := true
+            else if h_ >= level
+                px := level
+    [px, gap]
+
+tradePnl(int d, float eRaw, float xRaw) =>
+    float en = eRaw * (1 + d * slipF)
+    float ex = xRaw * (1 - d * slipF)
+    [en, ex, d * (ex - en) - commF * (math.abs(en) + math.abs(ex))]
+
+hdr() => preset + ' (' + syminfo.ticker + ' ' + tfP + ')'
+
+method arm(Engine e, bool fromOrig) =>
+    if fromOrig
+        e.reDir   := e.oDir
+        e.reLevel := useSLLevel ? e.oSL : e.oEntry
+        e.reTP    := useSameTP ? e.oTP : e.reLevel + e.reDir * reTpDist
+    e.reExt     := e.reDir == -1 ? high : low
+    e.reSL      := e.reExt - e.reDir * reSlBuffer
+    e.reExtBar  := bar_index
+    e.reArmBar  := bar_index
+    e.reState   := 1
+    e.fresh     := true
+    e.ordActive := false
+    e.fArmed    += 1
+    e.evArmed   := true
+    e.msg       += 'ICT: RE-ENTRY ARMED — ' + hdr() + '\nDirection: ' + dirs(e.reDir) + ' (after ' + (fromOrig ? 'original' : 're-entry') + ' stop-out)\nTrigger level: ' + pxs(e.reLevel) + '\nSwing SL: ' + pxs(e.reSL) + '\nTP: ' + pxs(e.reTP) + '\n\n'
+    true
+
+method closeRe(Engine e, float xRaw, int rsn) =>
+    [en, ex, pnl] = tradePnl(e.reDir, e.tEntry, xRaw)
+    float ret = pnl / en
+    float r = e.tRisk > 0 ? pnl / e.tRisk : na
+    e.reN    += 1
+    e.reW    += pnl > 0 ? 1 : 0
+    e.reGP   += ret > 0 ? ret : 0.0
+    e.reGL   += ret < 0 ? -ret : 0.0
+    e.rePts  += pnl
+    if not na(r)
+        e.reRsum += r
+        e.reRn   += 1
+    e.reEq   := e.reEq * (1 + math.max(ret, -0.999999))
+    e.rePeak := math.max(e.rePeak, e.reEq)
+    e.reDD   := math.max(e.reDD, 1 - e.reEq / e.rePeak)
+    e.evExit := true
+    e.msg    += 'ICT: RE-ENTRY EXIT (' + (rsn == 2 ? 'TP hit' : 'SL hit') + ') — ' + hdr() + '\nDirection: ' + dirs(e.reDir) + '\nEntry: ' + pxs(en) + ' -> Exit: ' + pxs(ex) + '\nNet: ' + str.tostring(pnl, '#.#####') + ' pts | ' + str.tostring(nz(r), '#.##') + 'R | ' + str.tostring(100 * ret, '#.##') + '% (after costs)\n\n'
+    e.reCount += 1
+    if pnl < 0 and e.reCount < maxRe
+        e.arm(false)
+    else
+        e.reState := 0
+    true
+
+method onFill(Engine e, float fpx, float sl, float risk) =>
+    e.tEntry   := fpx
+    e.tSL      := sl
+    e.tRisk    := risk
+    e.fFilled  += 1
+    e.evFilled := true
+    e.msg      += 'ICT: RE-ENTRY FILLED — ' + hdr() + '\nDirection: ' + dirs(e.reDir) + '\nEntry: ' + pxs(fpx * (1 + e.reDir * slipF)) + '\nSL: ' + pxs(sl) + '\nTP: ' + pxs(e.reTP) + '\n(prices include modelled slippage)\n\n'
+    true
+
+var Engine E = Engine.new()
+E.msg       := ''
+E.evArmed   := false
+E.evFilled  := false
+E.evExit    := false
+E.evOrigSig := false
+E.evOrigEnd := false
+
+// A. virtual original trade: enters at this bar's open, then exit check (incl. the entry bar)
+if E.oState == 1
+    E.oEntry := open
+    E.oState := 2
+if E.oState == 2
+    [opx, orsn] = resolveExit(open, high, low, E.oDir, E.oSL, E.oTP)
+    if orsn != 0
+        [oen, oex, opnl] = tradePnl(E.oDir, E.oEntry, opx)
+        E.oState    := 0
+        E.oN        += 1
+        E.oW        += opnl > 0 ? 1 : 0
+        E.evOrigEnd := true
+        if opnl < 0
+            E.reCount := 0
+            E.arm(true)
+
+// B. re-entry order resting from the previous bar may fill
+bool filledNow = false
+if E.reState == 1 and not E.fresh and E.ordActive
+    [fpx, gapped] = tryFill(E.reDir, E.ordLimit, E.reLevel, open, high, low)
+    E.ordActive := false
+    if not na(fpx)
+        filledNow := true
+        E.onFill(fpx, E.ordSL, E.ordRisk)
+        float xpx = na
+        int xr = 0
+        if gapped
+            [gpx, grsn] = resolveExit(open, high, low, E.reDir, E.tSL, E.reTP)
+            xpx := gpx
+            xr  := grsn
+        else if E.reDir == -1
+            if high >= E.tSL
+                xpx := E.tSL, xr := 1
+            else if low <= E.reTP
+                xpx := E.reTP, xr := 2
+        else
+            if low <= E.tSL
+                xpx := E.tSL, xr := 1
+            else if high >= E.reTP
+                xpx := E.reTP, xr := 2
+        if xr != 0
+            E.closeRe(xpx, xr)
+        else
+            E.reState := 2
+
+// C. open re-entry trade
+if E.reState == 2 and not filledNow
+    [rpx, rrsn] = resolveExit(open, high, low, E.reDir, E.tSL, E.reTP)
+    if rrsn != 0
+        E.closeRe(rpx, rrsn)
+
+// D. armed: swing tracking, cancellations, order for the next bar
+if E.reState == 1
+    if not E.fresh
+        if E.reDir == -1 and high > E.reExt
+            E.reExt    := high
+            E.reExtBar := bar_index
+        else if E.reDir == 1 and low < E.reExt
+            E.reExt    := low
+            E.reExtBar := bar_index
+    E.fresh     := false
+    E.ordActive := false
+    E.reSL      := E.reExt - E.reDir * reSlBuffer
+    float reRisk = E.reDir * (E.reLevel - E.reSL)
+    origLast = E.oSess == 1 ? lastAsia : E.oSess == 2 ? lastLondon : E.oSess == 3 ? lastNY : false
+    if sigAny
+        E.cxSignal += 1
+        E.reState  := 0
+    else if strictS and reSameSess and E.oSess != 0 and (sessId != E.oSess or origLast)
+        E.cxSession += 1
+        E.reState   := 0
+    else if reExpiry > 0 and bar_index - E.reArmBar >= reExpiry
+        E.cxExpiry += 1
+        E.reState  := 0
+    else if reMaxRisk > 0 and reRisk > reMaxRisk
+        E.cxWide  += 1
+        E.reState := 0
+    else if na(E.reLevel) or na(E.reTP) or E.reDir * (E.reTP - E.reLevel) <= 0
+        E.cxInvalid += 1
+        E.reState   := 0
+    else if bar_index - E.reExtBar >= reConfirm and reRisk > 0 and reRisk >= minRisk and not (strictS and inSkip)
+        E.ordActive := true
+        E.ordLimit  := E.reDir == -1 ? close < E.reLevel : close > E.reLevel
+        E.ordSL     := E.reSL
+        E.ordRisk   := reRisk
+
+// E. new LT BoS signal -> virtual original trade (enters next bar open)
+if E.oState == 0 and E.reState == 0 and sigAny and not na(slDist) and slDist > 0 and not na(tpDist) and tpDist > 0
+    int d = sigShort ? -1 : 1
+    E.oState    := 1
+    E.oDir      := d
+    E.oSess     := sessId
+    E.oSL       := close - d * slDist
+    E.oTP       := close + d * tpDist
+    E.evOrigSig := true
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Real orders: RE-ENTRIES ONLY (what the Strategy Tester reports)
+//---------------------------------------------------------------------------------------------------------------------{
+
+if E.reState == 1 and E.ordActive
+    if E.reDir == -1
+        strategy.cancel("Re Long")
+        strategy.entry("Re Short", strategy.short, limit = E.ordLimit ? E.reLevel : na, stop = E.ordLimit ? na : E.reLevel, comment = "RE SHORT")
+        strategy.exit("Re Short Exit", "Re Short", stop = E.ordSL, limit = E.reTP, comment_loss = "RE SL", comment_profit = "RE TP")
+    else
+        strategy.cancel("Re Short")
+        strategy.entry("Re Long", strategy.long, limit = E.ordLimit ? E.reLevel : na, stop = E.ordLimit ? na : E.reLevel, comment = "RE LONG")
+        strategy.exit("Re Long Exit", "Re Long", stop = E.ordSL, limit = E.reTP, comment_loss = "RE SL", comment_profit = "RE TP")
+else if E.reState != 2
+    strategy.cancel("Re Short")
+    strategy.cancel("Re Long")
+    if strategy.position_size != 0      // safety: never hold a position the locked engine does not have
+        strategy.close_all(comment = "sync")
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Visuals
+//---------------------------------------------------------------------------------------------------------------------{
+
+plotshape(showOrig and E.evOrigSig and E.oDir == -1, title = "Virtual Original Short", style = shape.triangledown, location = location.abovebar, color = color.new(color.gray, 20), size = size.tiny, text = "orig S")
+plotshape(showOrig and E.evOrigSig and E.oDir == 1, title = "Virtual Original Long", style = shape.triangleup, location = location.belowbar, color = color.new(color.gray, 20), size = size.tiny, text = "orig L")
+plot(showOrig and showTPSL and E.oState == 2 ? E.oSL : na, "Virtual Original SL", color = color.new(color.gray, 30), style = plot.style_linebr)
+plot(showOrig and showTPSL and E.oState == 2 ? E.oTP : na, "Virtual Original TP", color = color.new(color.gray, 50), style = plot.style_linebr)
+
+armedVis = showTPSL and E.reState == 1
+plot(armedVis ? E.reLevel : na, "Pending Re-entry Level", color = color.yellow, style = plot.style_linebr, linewidth = 1)
+plot(armedVis ? E.reSL : na, "Pending Re-entry SL (Swing)", color = color.new(color.red, 40), style = plot.style_circles, linewidth = 1)
+plot(armedVis ? E.reTP : na, "Pending Re-entry TP", color = color.new(color.green, 40), style = plot.style_circles, linewidth = 1)
+
+inReVis = showTPSL and E.reState == 2
+plot(inReVis ? E.tSL : na, "Re-entry Stop Loss", color = color.red, style = plot.style_linebr, linewidth = 2)
+plot(inReVis ? E.reTP : na, "Re-entry Take Profit", color = color.green, style = plot.style_linebr, linewidth = 2)
+
+plotshape(E.evArmed, title = "Re-entry Armed", style = shape.xcross, location = location.abovebar, color = color.yellow, size = size.tiny, text = "armed")
+plotshape(E.evFilled and E.reDir == -1, title = "Re-entry Short Fill", style = shape.triangledown, location = location.abovebar, color = color.orange, size = size.small, text = "RE SHORT")
+plotshape(E.evFilled and E.reDir == 1, title = "Re-entry Long Fill", style = shape.triangleup, location = location.belowbar, color = color.aqua, size = size.small, text = "RE LONG")
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Alerts (create ONE alert: condition "ICT Strategy B", "alert() function calls only")
+//---------------------------------------------------------------------------------------------------------------------{
+
+if E.msg != ''
+    alert(str.substring(E.msg, 0, str.length(E.msg) - 2), alert.freq_once_per_bar_close)
+
+
+//---------------------------------------------------------------------------------------------------------------------}
+// Stats table (locked engine, locked costs, RE-ENTRY trades only)
+//---------------------------------------------------------------------------------------------------------------------{
+
+tblPos = switch statsPos
+    'Top Left'     => position.top_left
+    'Bottom Right' => position.bottom_right
+    'Bottom Left'  => position.bottom_left
+    => position.top_right
+
+var table statsTbl = table.new(tblPos, 2, 13, bgcolor = color.new(color.black, 15), border_color = color.new(color.gray, 50), border_width = 1)
+
+row(int r, string k, string v, color c) =>
+    table.cell(statsTbl, 0, r, k, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(statsTbl, 1, r, v, text_color = c, text_size = size.small, text_halign = text.align_left)
+
+if showStats and barstate.islast
+    pf      = E.reGL > 0 ? E.reGP / E.reGL : E.reGP > 0 ? 999.0 : na
+    netPct  = 100 * (E.reEq - 1)
+    winPct  = E.reN > 0 ? 100.0 * E.reW / E.reN : na
+    avgR    = E.reRn > 0 ? E.reRsum / E.reRn : na
+    string status = 'FLAT'
+    if E.reState == 1
+        status := 'ARMED ' + dirs(E.reDir) + ' @ ' + pxs(E.reLevel) + ' | SL ' + pxs(E.reSL) + ' | TP ' + pxs(E.reTP) + (E.ordActive ? (E.ordLimit ? ' (limit)' : ' (stop)') : ' (awaiting swing confirmation)')
+    else if E.reState == 2
+        status := 'OPEN RE-ENTRY ' + dirs(E.reDir) + ' @ ' + pxs(E.tEntry) + ' | SL ' + pxs(E.tSL) + ' | TP ' + pxs(E.reTP)
+    else if E.oState != 0
+        status := 'FLAT (virtual original ' + dirs(E.oDir) + ' open — arms re-entry if stopped)'
+    row(0, 'ICT Strategy B — locked', preset + (tfOk ? '' : '  ⚠ expects ' + expectTf + ' min chart'), tfOk ? color.yellow : color.red)
+    row(1, 'Mode', (riskAtr ? 'ATR (SL ' + str.tostring(atrSlMult) + 'x / TP ' + str.tostring(atrTpMult) + 'x ATR' + str.tostring(atrLen) + ', min re-SL ' + str.tostring(reMinRiskAtr) + 'x)' : 'Fixed (SL ' + str.tostring(slBuffer) + ' / TP ' + str.tostring(tpPoints) + ' pts)') + ' | ' + (strictS ? 'sessions only' : 'all sessions'), color.white)
+    row(2, 'Costs per side', str.tostring(commBps) + ' + ' + str.tostring(slipBps) + ' bps (comm + slip)', color.white)
+    row(3, 'Re-entry trades', str.tostring(E.reN), color.white)
+    row(4, 'Win %', na(winPct) ? '-' : str.tostring(winPct, '#.0') + '%', color.white)
+    row(5, 'Profit factor', na(pf) ? '-' : str.tostring(pf, '#.00'), na(pf) ? color.white : pf >= 1 ? color.lime : color.red)
+    row(6, 'Net return (compounded)', str.tostring(netPct, '#.00') + '%', netPct >= 0 ? color.lime : color.red)
+    row(7, 'Max drawdown', str.tostring(100 * E.reDD, '#.00') + '%', color.white)
+    row(8, 'Net points | avg R', str.tostring(E.rePts, '#.####') + ' | ' + (na(avgR) ? '-' : str.tostring(avgR, '#.00') + 'R'), color.white)
+    row(9, 'Virtual originals (not traded)', str.tostring(E.oN) + ' (' + (E.oN > 0 ? str.tostring(100.0 * E.oW / E.oN, '#.0') : '-') + '% won)', color.gray)
+    row(10, 'Re-entry funnel', 'armed ' + str.tostring(E.fArmed) + ' | filled ' + str.tostring(E.fFilled) + ' | cancelled: signal ' + str.tostring(E.cxSignal) + ', session ' + str.tostring(E.cxSession) + ', expiry ' + str.tostring(E.cxExpiry) + ', wide ' + str.tostring(E.cxWide) + ', invalid ' + str.tostring(E.cxInvalid), color.gray)
+    row(11, 'Status now', status, E.reState == 0 ? color.white : color.orange)
+    row(12, 'Strategy Tester', 're-entry orders only (set commission/slippage in Properties)', color.gray)
