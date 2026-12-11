@@ -123,3 +123,6 @@ uses the locked engine and costs. `pine/barwise_reference.py` mirrors the script
 engine and `tests/test_pine_reference.py` proves it matches the backtest trade for trade.
 Alerts: one TradingView alert on "alert() function calls only" sends the same `ICT:` messages
 as the Telegram bot.
+
+Lean single-setup build for GOLD_5M (XAU/USD 5m): `pine/ICT_Strategy_B_XAU_5m.pine` — same engine, no per-bar string
+parsing or ST drawings, so it stays within TradingView calculation-time limits.
