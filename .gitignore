@@ -1,0 +1,15 @@
+# environment
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# downloaded market data and generated outputs (rebuilt by fetch_data.py / scripts)
+data/
+results/
+logs/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

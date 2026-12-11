@@ -1,0 +1,212 @@
+{
+  "locked_on": "2026-12-11",
+  "strategy": "B_v4 (ICT LT BoS Reversal v4) \u2014 RE-ENTRY trades only",
+  "setups": [
+    {
+      "id": "USTECH100_2H",
+      "asset": "USATECH.IDX/USD",
+      "timeframe": "2h",
+      "risk_mode": "atr_scaled",
+      "session_mode": "all_sessions",
+      "baseline": {
+        "trades": 31,
+        "win_rate": 51.61290322580645,
+        "pf": 1.9979525896384964,
+        "pf_gross": 2.0589402483886827,
+        "pf_ex_top3": 1.353257364992191,
+        "net_return": 16.03804957651227,
+        "net_points": 2099.015599839837,
+        "max_dd": 6.379372685086404,
+        "worst_trade": -2.2973041224822617,
+        "expectancy_r": 0.09746266225632716,
+        "years_won": 4,
+        "full_years": 4,
+        "funnel_armed": 37,
+        "funnel_filled": 31,
+        "funnel_cx_session": 0,
+        "funnel_cx_signal": 6,
+        "funnel_cx_expiry": 0,
+        "funnel_cx_wide": 0,
+        "funnel_cx_invalid": 0,
+        "funnel_pending_end": 0,
+        "bars": 15388,
+        "start": "2021-12-10 00:00:00+00:00",
+        "end": "2026-12-09 22:00:00+00:00",
+        "cost_per_side_pct": 0.01
+      }
+    },
+    {
+      "id": "GALA_1H",
+      "asset": "GALAUSDT",
+      "timeframe": "1h",
+      "risk_mode": "atr_scaled",
+      "session_mode": "all_sessions",
+      "baseline": {
+        "trades": 106,
+        "win_rate": 50.943396226415096,
+        "pf": 1.6249257868837927,
+        "pf_gross": 1.8250500072748508,
+        "pf_ex_top3": 1.4638362288628342,
+        "net_return": 187.6442863588347,
+        "net_points": 0.08886672215161315,
+        "max_dd": 18.809688402542392,
+        "worst_trade": -11.96409921794529,
+        "expectancy_r": 0.30152284997728146,
+        "years_won": 4,
+        "full_years": 4,
+        "funnel_armed": 150,
+        "funnel_filled": 106,
+        "funnel_cx_session": 0,
+        "funnel_cx_signal": 44,
+        "funnel_cx_expiry": 0,
+        "funnel_cx_wide": 0,
+        "funnel_cx_invalid": 0,
+        "funnel_pending_end": 0,
+        "bars": 43823,
+        "start": "2021-12-10 00:00:00+00:00",
+        "end": "2026-12-09 23:00:00+00:00",
+        "cost_per_side_pct": 0.13
+      }
+    },
+    {
+      "id": "DOUBLEZERO_30M",
+      "asset": "2ZUSDT",
+      "timeframe": "30m",
+      "risk_mode": "atr_scaled",
+      "session_mode": "all_sessions",
+      "baseline": {
+        "trades": 59,
+        "win_rate": 50.847457627118644,
+        "pf": 1.7518472841501747,
+        "pf_gross": 2.0121507621254655,
+        "pf_ex_top3": 1.2404689188167797,
+        "net_return": 76.8856255005448,
+        "net_points": 0.06308916442145208,
+        "max_dd": 27.684442654786224,
+        "worst_trade": -11.997802846064507,
+        "expectancy_r": 0.11685993095645851,
+        "years_won": 0,
+        "full_years": 0,
+        "funnel_armed": 87,
+        "funnel_filled": 59,
+        "funnel_cx_session": 0,
+        "funnel_cx_signal": 28,
+        "funnel_cx_expiry": 0,
+        "funnel_cx_wide": 0,
+        "funnel_cx_invalid": 0,
+        "funnel_pending_end": 0,
+        "bars": 20806,
+        "start": "2025-10-02 13:00:00+00:00",
+        "end": "2026-12-09 23:30:00+00:00",
+        "cost_per_side_pct": 0.13
+      }
+    },
+    {
+      "id": "GOLD_5M",
+      "asset": "XAU/USD",
+      "timeframe": "5m",
+      "risk_mode": "fixed_points",
+      "session_mode": "pine_strict",
+      "baseline": {
+        "trades": 164,
+        "win_rate": 21.951219512195124,
+        "pf": 1.2565788193648773,
+        "pf_gross": 1.6309152997364302,
+        "pf_ex_top3": 1.0579878335201656,
+        "net_return": 6.039380130095284,
+        "net_points": 222.90661431810662,
+        "max_dd": 4.407077218777566,
+        "worst_trade": -0.9669763660266426,
+        "expectancy_r": -0.39889309974206905,
+        "years_won": 2,
+        "full_years": 4,
+        "funnel_armed": 580,
+        "funnel_filled": 164,
+        "funnel_cx_session": 389,
+        "funnel_cx_signal": 27,
+        "funnel_cx_expiry": 0,
+        "funnel_cx_wide": 0,
+        "funnel_cx_invalid": 0,
+        "funnel_pending_end": 0,
+        "bars": 354591,
+        "start": "2021-12-10 00:00:00+00:00",
+        "end": "2026-12-09 23:55:00+00:00",
+        "cost_per_side_pct": 0.018000000000000002
+      }
+    }
+  ],
+  "strategy_params": {
+    "ema_len": 50,
+    "sl_buffer": 8.0,
+    "tp_points": 30.0,
+    "atr_len": 14,
+    "atr_sl_mult": 1.0,
+    "atr_tp_mult": 3.75,
+    "pct_sl": 0.005,
+    "rr": 3.75,
+    "max_re": 1,
+    "re_level_mode": "Original SL Level",
+    "re_tp_mode": "Auto",
+    "re_tp_points": 30.0,
+    "re_sl_buffer": 0.0,
+    "re_confirm": 1,
+    "re_same_sess": true,
+    "re_expiry": 0,
+    "re_max_risk": 0.0,
+    "re_min_risk": 0.0,
+    "re_min_risk_atr": 1.0
+  },
+  "sessions_b": {
+    "asia": [
+      1200,
+      1440,
+      true
+    ],
+    "london": [
+      120,
+      300,
+      true
+    ],
+    "ny": [
+      480,
+      660,
+      true
+    ],
+    "skip": [
+      540,
+      600,
+      false
+    ]
+  },
+  "session_tz": "America/New_York",
+  "costs": {
+    "US_STOCK": {
+      "commission_bps": 0.5,
+      "slippage_bps": 2.0
+    },
+    "NSE_STOCK": {
+      "commission_bps": 3.0,
+      "slippage_bps": 3.0
+    },
+    "FOREX": {
+      "commission_bps": 0.3,
+      "slippage_bps": 0.8
+    },
+    "METAL": {
+      "commission_bps": 0.3,
+      "slippage_bps": 1.5
+    },
+    "INDEX_CFD": {
+      "commission_bps": 0.0,
+      "slippage_bps": 1.0
+    },
+    "CRYPTO": {
+      "commission_bps": 10.0,
+      "slippage_bps": 3.0
+    }
+  },
+  "data_window": {
+    "fx_crypto_start": "2021-12-10",
+    "end_date": "2026-12-10"
+  }
+}
