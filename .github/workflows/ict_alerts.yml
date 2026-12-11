@@ -1,0 +1,90 @@
+# ICT alerts — live Telegram alerts for the 4 locked Strategy B setups
+# (USTECH100_2H, GALA_1H, DOUBLEZERO_30M, GOLD_5M; re-entry trades only, settings from
+# locked/locked_setups.json). Each run: fetch the latest completed candles, replay Strategy B,
+# send new "ICT:" alerts (ARMED / FILLED / EXIT), and commit live_bot/state.json back to main.
+#
+# Secrets (Settings -> Secrets and variables -> Actions): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
+# Runner: ubuntu-slim (1 vCPU container, $0.002/min, 15-minute job cap).
+name: ICT alerts
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: print alerts only (no Telegram, no state commit)"
+        type: boolean
+        default: false
+      test_telegram:
+        description: 'Send "ICT: Telegram test ping" and exit'
+        type: boolean
+        default: false
+  # Optional automatic runs. Every run is billed as >= 1 minute, so e.g. every 15 minutes is
+  # ~2,900 runs/month (~$5.80 at the ubuntu-slim rate). Uncomment to enable:
+  # schedule:
+  #   - cron: "*/15 * * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ict-alerts          # one run at a time, so state.json commits never race
+  cancel-in-progress: false
+
+jobs:
+  alerts:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    env:
+      DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+      TEST_TELEGRAM: ${{ inputs.test_telegram && 'true' || 'false' }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Set up Python 3.12
+        id: py
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Restore virtualenv
+        id: venv
+        uses: actions/cache@v6
+        with:
+          path: .venv
+          key: live-venv-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-${{ hashFiles('requirements-live.txt') }}
+
+      - name: Install dependencies
+        if: steps.venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --disable-pip-version-check -q -r requirements-live.txt
+
+      - name: Run ICT alert bot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          ARGS=""
+          if [ "$DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ "$TEST_TELEGRAM" = "true" ]; then ARGS="$ARGS --test-telegram"; fi
+          .venv/bin/python -m live_bot $ARGS
+
+      - name: Commit state
+        # also after a partial failure (e.g. one feed down), so the healthy setups' progress is kept
+        if: always() && env.DRY_RUN != 'true' && env.TEST_TELEGRAM != 'true'
+        run: |
+          if [ ! -f live_bot/state.json ]; then echo "No state file"; exit 0; fi
+          git add live_bot/state.json
+          if git diff --cached --quiet; then echo "State unchanged"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "ICT alerts: update live state [skip ci]"
+          for i in 1 2 3; do
+            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+            sleep $((i * 5))
+          done
+          echo "::error::could not push live_bot/state.json"; exit 1

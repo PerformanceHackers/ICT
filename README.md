@@ -89,3 +89,26 @@ artifact. Locally the same rolling run is `BACKTEST_END_DATE=2027-01-01 python r
 Strategy B rules are enforced by `validate_frozen()` in `run_locked.py`: re-entry trades only,
 Asia 20-00 / London 02-05 / NY 08-11 ON, Skip Window 09-10 OFF, setups
 USTECH100_2H, GALA_1H, DOUBLEZERO_30M, GOLD_5M.
+
+## Live Telegram alerts (`live_bot/`, workflow `ICT alerts`)
+`python -m live_bot` fetches the latest **completed** candles for the 4 locked setups
+(Binance via `data-api.binance.vision`; Dukascopy native 5m/1h candles, identical to the
+backtest's 1m resample), replays Strategy B with the parameters in `locked/locked_setups.json`
+(180 days intraday + 600 days daily; 90 days already reproduces the full backtest exactly) and
+compares the result with `live_bot/state.json`. Original trades are tracked but not alerted.
+
+Alerts (all prefixed `ICT:`): re-entry **ARMED** (direction, trigger level, swing SL, TP),
+**FILLED** (entry, SL, TP), **EXIT** (TP/SL hit, net points, R). The first run (no
+`state.json`) sends one `ICT: Bot initialized — current status summary` with each setup's
+FLAT / ARMED / OPEN RE-ENTRY status and marks history as seen, so restarts never replay old
+alerts. A failed Telegram send is retried on the next run without duplicates.
+
+    TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... python -m live_bot
+    python -m live_bot --dry-run          # print only; no Telegram, no state write
+    python -m live_bot --test-telegram    # send "ICT: Telegram test ping"
+
+GitHub: add repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, then
+Actions → **ICT alerts** → Run workflow (inputs `dry_run`, `test_telegram`). Runs on
+`ubuntu-slim`, installs only `requirements-live.txt` (cached), and commits
+`live_bot/state.json` to `main` with `[skip ci]`. A `schedule:` block is included commented out;
+alerts only arrive when the workflow runs. The backtest workflow `ICT` is manual-only.

@@ -5,28 +5,13 @@
 #
 # Locked setups: USTECH100_2H, GALA_1H, DOUBLEZERO_30M, GOLD_5M
 #
-# Triggers
-#   push / pull_request -> tests + locked window (2026-12-10); fails if results drift
-#   schedule (Mon 01:30 UTC) -> rolling run with data up to today
-#   manual (Run workflow)   -> optional end_date input; empty = locked window
+# Trigger: manual only (Actions -> ICT -> Run workflow). No push trigger, so the live bot's
+# state commits (live_bot/state.json) never re-run this ~3-minute backtest.
+#   end_date empty      -> locked window (2026-12-10); fails if results drift from the snapshot
+#   end_date YYYY-MM-DD -> rolling run with data up to that date
 name: ICT
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "**.py"
-      - "locked/**"
-      - "requirements.txt"
-      - "pytest.ini"
-      - ".github/workflows/ict.yml"
-  pull_request:
-    paths:
-      - "**.py"
-      - "locked/**"
-      - "requirements.txt"
-  schedule:
-    - cron: "30 1 * * 1"
   workflow_dispatch:
     inputs:
       end_date:
@@ -51,10 +36,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -79,7 +64,7 @@ jobs:
           echo "Data end date: ${END:-2026-12-10 (locked window)}"
 
       - name: Restore market-data cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: data
           key: market-data-v1-${{ env.DATA_CACHE_TAG }}-${{ hashFiles('config.py', 'providers/**.py') }}
@@ -107,7 +92,7 @@ jobs:
 
       - name: Upload report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ICT-${{ env.DATA_CACHE_TAG }}-${{ github.run_number }}
           path: |

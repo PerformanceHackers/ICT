@@ -137,6 +137,36 @@ class BinanceProvider(DataProvider):
         df = normalize_ohlcv(pd.concat(frames))
         return df[(df.index >= start) & (df.index < end)]
 
+    # -- REST klines (data-api.binance.vision public mirror only; geo-safe) ------
+    def fetch_klines(self, asset, interval: str, start, end) -> pd.DataFrame:
+        """Native klines (e.g. 30m, 1h, 1d) in [start, end). Includes the still-open candle
+        if `end` is in the future; callers drop incomplete bars."""
+        sym = asset["provider_symbol"]
+        rows = []
+        t = int(start.timestamp() * 1000)
+        t_end = int(end.timestamp() * 1000) - 1
+        while t <= t_end:
+            def call():
+                r = self._session.get(REST, params=dict(symbol=sym, interval=interval, startTime=t,
+                                                        endTime=t_end, limit=1000), timeout=30)
+                if r.status_code == 400:
+                    raise NotFound(r.text)
+                r.raise_for_status()
+                return r.json()
+            batch = retry(call, what=f"binance {interval} {sym}", giveup=(NotFound,))
+            if not batch:
+                break
+            rows.extend(batch)
+            t = int(batch[-1][6]) + 1             # next open after the last close time
+            if len(batch) < 1000:
+                break
+        if not rows:
+            return normalize_ohlcv(None)
+        arr = np.array([r[:6] for r in rows], dtype=object)
+        df = pd.DataFrame(arr[:, 1:6].astype(float), columns=["open", "high", "low", "close", "volume"],
+                          index=normalize_binance_ts(arr[:, 0].astype("int64")))
+        return normalize_ohlcv(df)
+
     # -- 1d ------------------------------------------------------------------
     def fetch_daily(self, asset, start, end, cache_dir: Path, refresh=False):
         sym = asset["provider_symbol"]

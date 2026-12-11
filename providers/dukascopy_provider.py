@@ -85,6 +85,26 @@ class DukascopyProvider(DataProvider):
         frames = [f for f in frames if len(f)]
         return normalize_ohlcv(pd.concat(frames) if frames else None)
 
+    def fetch_recent(self, asset, minutes: int, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        """Native candles (5m, 1h, ...) for the live bot. Dukascopy's native 5m/1h BID candles
+        are identical to the backtest's 1m resample (UTC epoch-aligned)."""
+        inst = self.instrument(asset)
+        if inst is None:
+            raise LookupError(f"No Dukascopy instrument for {asset['symbol']}")
+        dk = self.dk
+        if minutes % 1440 == 0:
+            n, unit = minutes // 1440, dk.TimeUnit.DAY
+        elif minutes % 60 == 0:
+            n, unit = minutes // 60, dk.TimeUnit.HOUR
+        else:
+            n, unit = minutes, dk.TimeUnit.MINUTE
+
+        def call():
+            return _candles_to_df(list(dk.fetch_candles(
+                inst, n, unit, dk.OfferSide.BID, start.to_pydatetime(), end.to_pydatetime(),
+                logger=_quiet)))
+        return retry(call, tries=4, base_delay=5.0, what=f"dukascopy {inst} {minutes}m recent")
+
     def fetch_daily(self, asset, start, end, cache_dir: Path, refresh=False):
         inst = self.instrument(asset)
         if inst is None:

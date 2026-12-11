@@ -53,18 +53,16 @@ def _jsonable(x):
     return x
 
 
-def run_setup(setup: dict, frozen: dict) -> tuple[dict, pd.DataFrame, dict]:
-    """Run one locked setup using only the frozen parameters. Returns (metrics, trade_log, info)."""
+def simulate(setup: dict, frozen: dict, bars: pd.DataFrame, daily: pd.DataFrame,
+             detail: dict | None = None) -> tuple[list[dict], dict]:
+    """Strategy B on the given bars with the frozen parameters only -> (all trades, funnel).
+    Shared by the locked backtest and the live alert bot (live_bot/)."""
     asset = C.ASSETS[setup["asset"]]
     tf, rm, sm = setup["timeframe"], setup["risk_mode"], setup["session_mode"]
     params = frozen["strategy_params"]
     sessions = {k: tuple(v) for k, v in frozen["sessions_b"].items()}
     costs = CostModel(**frozen["costs"][asset["cls"]])
-
-    bars = load_bars(asset, tf)
-    if len(bars) < 10:
-        raise RuntimeError(f"No cached data for {setup['asset']} {tf}; run fetch_data.py first")
-    f = compute_features(bars, load_daily(asset), asset, C.TF_MINUTES[tf], params)
+    f = compute_features(bars, daily, asset, C.TF_MINUTES[tf], params)
     sa = session_arrays(bars.index, C.TF_MINUTES[tf], sessions)
     L, S = entry_signals(f, sm, allowed_strict=sa["allowed_strict"])
     sl_d, tp_d = risk_distances(rm, f.c, f.atr, params)
@@ -73,7 +71,20 @@ def run_setup(setup: dict, frozen: dict) -> tuple[dict, pd.DataFrame, dict]:
     min_risk_arr = f.atr * mr if (rm != "fixed_points" and mr > 0) else None
     trades, funnel, _ = run_strategy_b(f.o, f.h, f.l, f.c, L, S, sl_d, tp_d, re_tp_d, sa["sess_id"],
                                        sa["sess_last"], sa["in_skip"], costs, params,
-                                       sm == "pine_strict", re_min_risk_arr=min_risk_arr)
+                                       sm == "pine_strict", re_min_risk_arr=min_risk_arr,
+                                       detail=detail)
+    return trades, funnel
+
+
+def run_setup(setup: dict, frozen: dict) -> tuple[dict, pd.DataFrame, dict]:
+    """Run one locked setup using only the frozen parameters. Returns (metrics, trade_log, info)."""
+    asset = C.ASSETS[setup["asset"]]
+    tf = setup["timeframe"]
+    costs = CostModel(**frozen["costs"][asset["cls"]])
+    bars = load_bars(asset, tf)
+    if len(bars) < 10:
+        raise RuntimeError(f"No cached data for {setup['asset']} {tf}; run fetch_data.py first")
+    trades, funnel = simulate(setup, frozen, bars, load_daily(asset))
     re = [t for t in trades if t["kind"] == "re"]
     m = compute_metrics(re) | extended_metrics(re, bars.index)
     m = {k: m[k] for k in METRIC_KEYS} | {f"funnel_{k}": v for k, v in funnel.items()}

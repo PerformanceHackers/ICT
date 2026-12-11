@@ -13,3 +13,6 @@ logs/
 .DS_Store
 .idea/
 .vscode/
+
+# live bot temp file
+live_bot/*.tmp

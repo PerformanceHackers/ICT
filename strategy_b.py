@@ -62,7 +62,12 @@ def try_fill(d: int, otype: str, level: float, o_: float, h_: float, l_: float):
 def run_strategy_b(o, h, l, c, sig_long, sig_short, sl_dist, tp_dist, re_tp_dist,
                    sess_id, sess_last: dict, in_skip, costs: CostModel,
                    params: dict | None = None, strict: bool = True,
-                   re_min_risk_arr=None):
+                   re_min_risk_arr=None, detail: dict | None = None):
+    """`detail` (optional, for the live bot): if a dict is passed it receives
+    detail["armed"] = [{bar, dir, level, tp, sl, from_orig}, ...] and
+    detail["final"] = end-of-data state: {"state": "armed", dir, level, tp, sl, arm_bar,
+    order} when a re-entry is still pending at the last bar, else {"state": "idle"}.
+    Open positions at the last bar are the trades with reason "EOD"."""
     p = params or C.STRATEGY_PARAMS
     n = len(c)
     max_re = int(p["max_re"])
@@ -83,6 +88,8 @@ def run_strategy_b(o, h, l, c, sig_long, sig_short, sl_dist, tp_dist, re_tp_dist
     trades: list[dict] = []
     funnel = dict.fromkeys(FUNNEL_KEYS, 0)
     events: list[tuple[int, str]] = []          # (bar, event) for tests/debugging
+    armed_log: list[dict] = []
+    final = {"state": "idle"}
 
     i = 0
     while True:
@@ -119,6 +126,9 @@ def run_strategy_b(o, h, l, c, sig_long, sig_short, sl_dist, tp_dist, re_tp_dist
             re_ext_bar = arm_bar = bar
             funnel["armed"] += 1
             events.append((bar, "armed"))
+            armed_log.append({"bar": int(bar), "dir": int(d), "level": float(re_level),
+                              "tp": float(re_tp), "sl": float(re_ext - d * re_buf),
+                              "from_orig": bool(from_orig)})
 
         re_dir = d
         re_level = re_tp = re_ext = np.nan
@@ -210,10 +220,16 @@ def run_strategy_b(o, h, l, c, sig_long, sig_short, sl_dist, tp_dist, re_tp_dist
                 events.append((k, f"order_{otype}"))
             k += 1
             if k >= n:
+                final = {"state": "armed", "dir": int(re_dir), "level": float(re_level),
+                         "tp": float(re_tp), "sl": float(re_sl), "arm_bar": int(arm_bar),
+                         "order": None if order is None else order[0]}
                 funnel["pending_end"] += 1
                 next_i = n
                 break
         i = next_i
         if i >= n:
             break
+    if detail is not None:
+        detail["armed"] = armed_log
+        detail["final"] = final
     return trades, funnel, events
