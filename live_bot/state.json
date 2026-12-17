@@ -112,8 +112,8 @@
       }
     },
     "GOLD_15M": {
-      "last_bar": "2026-12-17T08:30:00Z",
-      "last_close": "2026-12-17T08:45:00Z",
+      "last_bar": "2026-12-17T15:00:00Z",
+      "last_close": "2026-12-17T15:15:00Z",
       "sent": [
         "GOLD_15M|SIGNAL|2026-06-17T14:15:00Z|-1",
         "GOLD_15M|ORIG_EXIT|2026-06-17T14:30:00Z|-1",
@@ -247,20 +247,17 @@
         "GOLD_15M|ORIG_EXIT|2026-12-02T13:45:00Z|-1",
         "GOLD_15M|SIGNAL|2026-12-09T15:00:00Z|-1",
         "GOLD_15M|ORIG_EXIT|2026-12-09T15:15:00Z|-1",
-        "GOLD_15M|SIGNAL|2026-12-17T07:30:00Z|-1"
+        "GOLD_15M|SIGNAL|2026-12-17T07:30:00Z|-1",
+        "GOLD_15M|ORIG_EXIT|2026-12-17T07:45:00Z|-1",
+        "GOLD_15M|ARMED|2026-12-17T13:00:00Z|-1"
       ],
       "status": {
-        "dir": "SHORT",
-        "entry": 3685.02216375,
-        "since": "2026-12-17T07:45:00Z",
-        "sl": 3693.575,
-        "state": "OPEN ORIGINAL",
-        "tp": 3655.575
+        "state": "FLAT"
       }
     },
     "GOLD_5M": {
-      "last_bar": "2026-12-17T08:45:00Z",
-      "last_close": "2026-12-17T08:50:00Z",
+      "last_bar": "2026-12-17T15:20:00Z",
+      "last_close": "2026-12-17T15:25:00Z",
       "sent": [
         "GOLD_5M|ARMED|2026-06-15T13:15:00Z|-1",
         "GOLD_5M|ARMED|2026-06-16T07:55:00Z|-1",
@@ -417,20 +414,17 @@
         "GOLD_5M|ARMED|2026-12-15T07:45:00Z|-1",
         "GOLD_5M|SIGNAL|2026-12-15T13:05:00Z|-1",
         "GOLD_5M|ORIG_EXIT|2026-12-15T13:10:00Z|-1",
-        "GOLD_5M|SIGNAL|2026-12-17T07:20:00Z|-1"
+        "GOLD_5M|SIGNAL|2026-12-17T07:20:00Z|-1",
+        "GOLD_5M|ORIG_EXIT|2026-12-17T07:25:00Z|-1",
+        "GOLD_5M|ARMED|2026-12-17T13:00:00Z|-1"
       ],
       "status": {
-        "dir": "SHORT",
-        "entry": 3683.8723362500004,
-        "since": "2026-12-17T07:25:00Z",
-        "sl": 3692.425,
-        "state": "OPEN ORIGINAL",
-        "tp": 3654.425
+        "state": "FLAT"
       }
     },
     "JUP_1H": {
-      "last_bar": "2026-12-17T07:00:00Z",
-      "last_close": "2026-12-17T08:00:00Z",
+      "last_bar": "2026-12-17T14:00:00Z",
+      "last_close": "2026-12-17T15:00:00Z",
       "sent": [
         "JUP_1H|SIGNAL|2026-07-08T02:00:00Z|1",
         "JUP_1H|ORIG_EXIT|2026-07-08T03:00:00Z|1",
@@ -467,8 +461,8 @@
       }
     },
     "SILVER_15M": {
-      "last_bar": "2026-12-17T08:30:00Z",
-      "last_close": "2026-12-17T08:45:00Z",
+      "last_bar": "2026-12-17T15:00:00Z",
+      "last_close": "2026-12-17T15:15:00Z",
       "sent": [
         "SILVER_15M|SIGNAL|2026-06-15T12:00:00Z|-1",
         "SILVER_15M|ORIG_EXIT|2026-06-15T12:15:00Z|-1",
@@ -627,8 +621,8 @@
       }
     },
     "USTECH100_2H": {
-      "last_bar": "2026-12-17T06:00:00Z",
-      "last_close": "2026-12-17T08:00:00Z",
+      "last_bar": "2026-12-17T12:00:00Z",
+      "last_close": "2026-12-17T14:00:00Z",
       "sent": [
         "USTECH100_2H|ARMED|2026-06-23T12:00:00Z|1",
         "USTECH100_2H|FILLED|2026-06-25T12:00:00Z|1",
@@ -648,6 +642,6 @@
       }
     }
   },
-  "updated_at": "2026-12-17T08:50:40Z",
+  "updated_at": "2026-12-17T15:26:40Z",
   "version": 1
 }
